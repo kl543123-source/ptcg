@@ -25,15 +25,6 @@ a{color:var(--accent2)}
 .btn.small{padding:4px 10px;font-size:13px}
 .btn:disabled{opacity:.5;cursor:default}
 
-.tabs{display:flex;gap:6px;padding:10px 20px 0;border-bottom:1px solid var(--line);overflow-x:auto;background:var(--panel)}
-.tab{background:transparent;border:1px solid transparent;border-bottom:0;border-radius:10px 10px 0 0;padding:8px 14px;color:var(--muted);cursor:pointer;white-space:nowrap;display:flex;gap:8px;align-items:center}
-.tab:hover{color:var(--text)}
-.tab.active{background:var(--bg);border-color:var(--line);color:var(--text);font-weight:600;position:relative;top:1px}
-.tab .cnt{font-size:11px;background:var(--panel2);padding:1px 7px;border-radius:99px;color:var(--muted)}
-.tab.active .cnt{background:#3a3300;color:var(--accent)}
-.tab .dot{background:var(--bad);color:#fff;font-size:11px;border-radius:99px;padding:0 6px}
-.tab.add{color:var(--accent);margin-left:auto}
-
 main{padding:20px;max-width:1400px;margin:0 auto}
 .empty{text-align:center;padding:80px 20px;color:var(--muted)}
 .empty h2{color:var(--text);margin-bottom:8px}
@@ -140,8 +131,6 @@ body{padding-bottom:env(safe-area-inset-bottom)}
   .top h1{font-size:16px}
   .top-actions .btn{padding:5px 10px;font-size:13px}
   .save-state{min-width:0}
-  .tabs{padding:8px 10px 0}
-  .tab.add{margin-left:0}
   main{padding:12px 10px 80px}
   .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .card{padding:4px;border-radius:9px}
@@ -215,3 +204,9 @@ body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area
   .top{position:relative}.top-actions{width:100%}.top-actions .btn{white-space:nowrap}
   .save-state{position:absolute;right:12px;top:calc(12px + env(safe-area-inset-top));white-space:nowrap}
 }
+
+/* 標題＝切換系列 */
+.switch{position:relative;display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:40px}
+.switch i{font-style:normal;font-size:16px;color:var(--accent)}
+.switch select{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px;cursor:pointer}
+.switch:focus-within{outline:2px solid var(--accent2);outline-offset:3px;border-radius:6px}

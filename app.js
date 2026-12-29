@@ -220,22 +220,11 @@ function modal(title, body, opts = {}) {
 }
 const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('span', { class: 'hint' }, hint));
 
-// ───────────── 分頁列 ─────────────
-function renderTabs() {
-  const nav = $('#tabs');
-  nav.replaceChildren();
-  state.db.series.forEach(sr => {
-    const own = sr.cards.filter(c => c.owned).length;
-    nav.append(h('button', { class: 'tab' + (state.tab === sr.id ? ' active' : ''), onclick: () => go(sr.id) },
-      srLabel(sr), h('span', { class: 'cnt' }, `${own}/${sr.cards.length}`)));
-  });
-  nav.append(h('button', { class: 'tab add', onclick: openAddSeries }, '＋ 新增系列'));
-}
+// ───────────── 切換系列 ─────────────
 function go(tab) { state.tab = tab; filtersFor(tab).series = new Set([tab]); render(); }   // 換系列時，勾選回到只看這個系列
 
 function render() {
   if (!findSeries(state.tab)) state.tab = state.db.series[0] ? state.db.series[0].id : null;
-  renderTabs();
   const view = $('#view');
   view.replaceChildren();
   const sr = findSeries(state.tab);
@@ -255,11 +244,24 @@ function renderSeries(view, sr) {
   const fillBar = h('i'), progText = h('span');
   const chipsWrap = h('div', { class: 'chips' });
   const grid = h('div', { class: 'grid' });
-  const title = h('h2'), picker = h('div', { class: 'picker' });
+  // 標題本身就是切換系列的選單：上面疊一個透明的原生 <select>，在 iPhone 會跳出系統選單
+  const title = h('span'), sel = h('select', { 'aria-label': '切換系列', onchange: e => {
+    if (e.target.value === '+') { drawSelect(); openAddSeries(); } else go(e.target.value);
+  } });
+  function drawSelect() {
+    const ps = picked(), one = ps.length === 1 ? ps[0].id : '';
+    sel.replaceChildren(
+      one ? '' : h('option', { value: '', disabled: true }, `已勾選 ${ps.length} 個系列`),
+      ...state.db.series.map(s => h('option', { value: s.id }, `${srLabel(s)}（${s.cards.filter(c => c.owned).length}/${s.cards.length}）`)),
+      h('option', { value: '+' }, '＋ 新增系列…'));
+    sel.value = one;                       // 勾選多個時停在提示項，才能再選回目前的系列
+  }
+  const picker = h('div', { class: 'picker' });
   if (!f.series) f.series = new Set([sr.id]);
   const picked = () => state.db.series.filter(s => f.series.has(s.id));
 
   function drawProgress() {
+    drawSelect();
     const ps = picked(), cards = ps.flatMap(s => s.cards);
     title.textContent = ps.length === 1 ? srLabel(ps[0]) : ps.length ? `${ps.length} 個系列` : srLabel(sr);
     const total = cards.length, own = cards.filter(c => c.owned).length;
@@ -320,8 +322,8 @@ function renderSeries(view, sr) {
     });
     drawPicker();
   }
-  function refresh() { drawProgress(); drawGrid(); renderTabs(); }
-  function light() { drawProgress(); drawPicker(); renderTabs(); }            // 點卡片時只更新數字，不重畫整頁（圖片不會閃）
+  function refresh() { drawProgress(); drawGrid(); }
+  function light() { drawProgress(); drawPicker(); }            // 點卡片時只更新數字，不重畫整頁（圖片不會閃）
 
   const segBtn = (val, label) => h('button', {
     class: f.status === val ? 'on' : '',
@@ -337,7 +339,7 @@ function renderSeries(view, sr) {
 
   view.append(
     h('div', { class: 'series-head' },
-      h('div', {}, title, h('div', { class: 'sub' }, sr.imageTemplate ? '已設定圖片網址規則' : '')),
+      h('div', {}, h('h2', { class: 'switch' }, title, h('i', {}, '▾'), sel), h('div', { class: 'sub' }, sr.imageTemplate ? '已設定圖片網址規則' : '')),
       h('div', { class: 'progress' }, h('div', { class: 'bar' }, fillBar), progText)),
     h('div', { class: 'toolbar' },
       h('input', { type: 'search', placeholder: '搜尋編號 / 名稱', value: f.q, oninput: e => { f.q = e.target.value; drawGrid(); } }),
@@ -563,7 +565,7 @@ function openDetail(seriesId, cardId) {
   const c = sr.cards.find(x => x.id === cardId); if (!c) return;
   const key = cardKey(sr, c);
   const body = h('div', {});
-  const m = modal(`${srLabel(sr)}｜${c.no ? '#' + c.no + ' ' : ''}${c.zh ? `${c.name}（${c.zh}）` : c.name || ''}`, body, { wide: true, onClose: () => { renderTabs(); state.refreshSeries && state.tab === sr.id && state.refreshSeries(); } });
+  const m = modal(`${srLabel(sr)}｜${c.no ? '#' + c.no + ' ' : ''}${c.zh ? `${c.name}（${c.zh}）` : c.name || ''}`, body, { wide: true, onClose: () => { state.refreshSeries && state.tab === sr.id && state.refreshSeries(); } });
 
   function draw() {
     body.replaceChildren();
@@ -616,7 +618,7 @@ function openDetail(seriesId, cardId) {
         c.owned ? h('button', { class: 'btn ghost small', onclick: () => { setQty(c, qtyOf(c) - 1); save(); draw(); } }, '−1') : null,
         c.owned ? null : h('button', { class: 'btn ghost small', onclick: () => { c.want = !c.want; c.t = Date.now(); save(); draw(); } }, c.want ? '★ 取消想要' : '☆ 想要')),
       h('div', { class: 'actions', style: { justifyContent: 'center' } },
-        h('button', { class: 'btn ghost small', onclick: () => { m.close(); openCardForm(sr, c, () => { renderTabs(); state.refreshSeries && state.refreshSeries(); }); } }, '編輯卡片'),
+        h('button', { class: 'btn ghost small', onclick: () => { m.close(); openCardForm(sr, c, () => { state.refreshSeries && state.refreshSeries(); }); } }, '編輯卡片'),
         h('button', { class: 'btn danger small', onclick: () => {
           if (!confirm(`刪除卡片「${c.name || c.no}」？`)) return;
           sr.cards = sr.cards.filter(x => x.id !== c.id); save(); m.close(); render();
