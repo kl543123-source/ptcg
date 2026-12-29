@@ -893,7 +893,7 @@ async function openShare(sr) {
       h('span', { class: 'hint' }, '整個系列，點開就能看，最適合貼到 LINE。')) : h('p', { class: 'hint' }, '自己新增的系列不能用連結分享，請輸出 HTML。'),
     h('div', { class: 'field' },
       h('button', { class: 'btn ghost', onclick: async () => {
-        const html = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(sr.name)}</title><style>${SHARE_CSS}</style></head><body>${shareBody(sr, cards, status, today())}</body></html>`;
+        const html = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(sr.name)}</title><style>${SHARE_CSS}</style></head><body>${shareBody(sr, cards, status, today())}</body></html>`;
         const file = new File([html], `${sr.name.replace(/[【】\\/:*?"<>|]/g, ' ').trim().replace(/\s+/g, '-')}-${today().replace(/\//g, '-')}.html`, { type: 'text/html' });
         try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); m.close(); return; } } catch (e) { if (e.name === 'AbortError') return; }
         const a = h('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove(); m.close();
