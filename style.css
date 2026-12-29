@@ -199,7 +199,6 @@ body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area
   .nm{font-size:13px}.extra .want-btn{font-size:13px;min-height:36px}
   .qty{height:36px}.qty button{flex-basis:40px;font-size:19px}
 }
-@media(min-width:480px) and (max-width:640px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:640px){
   .top{position:relative}.top-actions{width:100%}.top-actions .btn{white-space:nowrap}
   .save-state{position:absolute;right:12px;top:calc(12px + env(safe-area-inset-top));white-space:nowrap}
@@ -210,3 +209,17 @@ body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area
 .switch i{font-style:normal;font-size:16px;color:var(--accent)}
 .switch select{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px;cursor:pointer}
 .switch:focus-within{outline:2px solid var(--accent2);outline-offset:3px;border-radius:6px}
+
+/* 一排 2／3 張 */
+.cols{display:none}
+@media(max-width:640px){
+  .cols{display:inline-flex;gap:3px;align-items:center;justify-content:center;margin-left:auto;width:40px;height:35px;padding:0}
+  .cols i{width:5px;height:14px;border-radius:1.5px;background:var(--muted)}
+  .grid.c3{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+  .c3 .card{padding:4px;border-radius:9px}
+  .c3 .card .no,.c3 .card .rar{font-size:10px;padding:0 4px;top:3px}.c3 .card .no{left:3px}.c3 .card .rar{right:3px}
+  .c3 .nm{font-size:11px}.c3 .info{font-size:17px}
+  .c3 .extra .want-btn{font-size:11px;min-height:32px;padding:3px 4px}
+  .c3 .qty{height:32px}.c3 .qty button{flex-basis:26px;font-size:16px}
+  .c3 .qty label{font-size:12px}.c3 .qty-num{width:auto;max-width:20px;field-sizing:content}
+}

@@ -330,6 +330,15 @@ function renderSeries(view, sr) {
     onclick: e => { f.status = val; [...e.target.parentNode.children].forEach(b => b.classList.remove('on')); e.target.classList.add('on'); drawGrid(); },
   }, label);
 
+  // 一排 2 張 ⇄ 3 張（只在手機寬度出現；記在這支手機）
+  const colsBtn = h('button', { class: 'btn ghost small cols', onclick: () => { state.meta.cols = state.meta.cols === 3 ? 2 : 3; kv.set('meta', state.meta); drawCols(); } });
+  function drawCols() {
+    const n = state.meta.cols === 3 ? 3 : 2;
+    grid.classList.toggle('c3', n === 3);
+    colsBtn.replaceChildren(...Array.from({ length: n }, () => h('i')));
+    colsBtn.setAttribute('aria-label', `目前一排 ${n} 張，點一下改成 ${5 - n} 張`);
+  }
+  drawCols();
   const more = h('div', { class: 'more', hidden: !f.more },          // 不常用的功能收在這裡，都只作用在上方選的系列
     h('button', { class: 'btn ghost small', onclick: () => openCardForm(sr, null, refresh) }, '＋ 新增卡片'),
     h('button', { class: 'btn ghost small', onclick: () => openBulk(sr, refresh) }, '批次匯入'),
@@ -349,7 +358,7 @@ function renderSeries(view, sr) {
       h('button', { class: 'btn small', onclick: () => openQuickLight(sr, refresh) }, '⚡ 開盒登錄'),
       h('button', { class: 'btn ghost small', onclick: () => openShare(picked(), f) }, '分享'),
       h('button', { class: 'btn ghost small', 'aria-expanded': String(!!f.more), onclick: e => { f.more = !f.more; more.hidden = !f.more; e.currentTarget.setAttribute('aria-expanded', String(f.more)); } }, '⋯ 更多'),
-      more),
+      colsBtn, more),
     chipsWrap, grid);
   drawProgress(); drawChips(); drawGrid();
   // 讓詳情視窗關閉後能刷新當前頁
