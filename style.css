@@ -59,8 +59,8 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 .ph small{color:var(--muted);font-weight:400}
 .card .no{position:absolute;left:6px;top:6px;background:rgba(0,0,0,.65);padding:0 7px;border-radius:6px;font-size:12px}
 .card .rar{position:absolute;right:6px;top:6px;padding:0 7px;border-radius:6px;font-size:12px;font-weight:700;background:rgba(0,0,0,.7)}
-.r-SAR,.r-UR,.r-HR,.r-SSR{color:#ffd54a}
-.r-SR,.r-ACE{color:#c084fc}
+.r-SAR,.r-MUR,.r-UR,.r-HR,.r-SSR{color:#ffd54a}
+.r-SR,.r-MA,.r-ACE{color:#c084fc}
 .r-AR{color:#5eead4}
 .r-RR,.r-RRR{color:#60a5fa}
 .r-PR,.r-K,.r-A,.r-S{color:#fb923c}

@@ -81,7 +81,7 @@ function fileToDataUrl(file, max = 480) {
 }
 
 // ───────────── 狀態 ─────────────
-const RARITY_ORDER = ['C', 'U', 'R', 'RR', 'RRR', 'PR', 'AR', 'SR', 'SAR', 'UR', 'HR', 'ACE', 'K', 'A', 'S', 'SSR', 'FUR', '再録', 'RGB', 'PROMO', '能量'];
+const RARITY_ORDER = ['C', 'U', 'R', 'RR', 'RRR', 'PR', 'AR', 'SR', 'MA', 'SAR', 'MUR', 'UR', 'HR', 'ACE', 'K', 'A', 'S', 'SSR', 'FUR', '再録', 'RGB', 'PROMO', '能量'];
 const state = {
   meta: { lastBackup: null, dirty: 0 },
   db: { version: 1, series: [] },
@@ -186,14 +186,29 @@ function imageSrc(sr, c) {
 function placeholder(c) {
   return h('div', { class: 'ph' }, h('div', {}, label(c) || '(未命名)'), h('small', {}, [c.no, c.rarity].filter(Boolean).join(' · ')));
 }
+/** 台灣官網有時整站連不上，圖片會一直轉、不會報錯。每次開啟先試一張，6 秒沒回應就全部改用備用圖（同編號的日版圖） */
+const SLOW = 'asia.pokemon-card.com';
+const slow = { state: '', probe(src, onDown) {
+  if (this.state) return; this.state = 'testing';
+  const im = new Image(); im.referrerPolicy = 'no-referrer';
+  const timer = setTimeout(() => { this.state = 'down'; onDown(); }, 6000);
+  im.onload = im.onerror = () => { clearTimeout(timer); if (this.state !== 'down') this.state = 'ok'; };
+  im.src = src;
+} };
 function artImg(sr, c) {
   const srcs = [imageSrc(sr, c), c.image2].filter(Boolean);     // 第一個來源失敗就換備用來源
+  const isSlow = srcs.length > 1 && srcs[0].includes(SLOW);
+  if (isSlow && slow.state === 'down') srcs.reverse();
   if (!srcs.length) return placeholder(c);
   let i = 0;
   const img = h('img', { alt: label(c), loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer' });
   img.addEventListener('load', () => { if (img.naturalWidth > img.naturalHeight) img.classList.add('wide'); });
   img.addEventListener('error', () => { if (++i < srcs.length) img.src = srcs[i]; else img.replaceWith(placeholder(c)); });
   img.src = srcs[0];
+  if (isSlow && slow.state !== 'ok') {
+    img.dataset.slow = '1';
+    slow.probe(srcs[0], () => document.querySelectorAll('img[data-slow]').forEach(x => { if (!(x.complete && x.naturalWidth)) x.dispatchEvent(new Event('error')); }));
+  }
   return img;
 }
 
@@ -1031,6 +1046,8 @@ async function renderShared() {
   document.querySelector('link[rel=stylesheet]').remove();
   document.head.append(h('style', {}, SHARE_CSS)); document.title = shareTitle(groups.map(g => g.sr));
   document.body.innerHTML = shareBody(groups, ['all', 'owned', 'missing', 'dup', 'want'].includes(status) ? status : 'all', date.replace(/-/g, '/'));
+  const first = document.querySelector(`img[data-b][src*="${SLOW}"]`);
+  if (first) slow.probe(first.src, () => document.querySelectorAll(`img[data-b][src*="${SLOW}"]`).forEach(x => { if (!(x.complete && x.naturalWidth)) x.src = x.dataset.b; }));
   $('.sh').append(h('a', { class: 'own', href: location.pathname }, '建立自己的圖鑑 →'));
 }
 
