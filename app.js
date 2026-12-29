@@ -109,7 +109,7 @@ function setQty(c, n) {
   c.qty = n; c.owned = n > 0; c.t = Date.now();
   if (n > 0) c.want = false;        // 入手後不再「想要」
 }
-function normalize(db) { db.series.forEach(sr => sr.cards.forEach(c => { c.qty = qtyOf(c); })); return db; }
+function normalize(db) { db.series.forEach(sr => sr.cards.forEach(c => { c.qty = qtyOf(c); if (c.no === 'GAR' && c.name === '基本草エネルギー') c.no = 'GRA'; })); return db; }   // 草能量舊代號打錯，改正時保留張數
 
 let saveTimer = null;
 function save() {
@@ -166,7 +166,7 @@ function sortedRarities(sr) {
 }
 const numPart = no => { const m = String(no || '').match(/\d+/); return m ? parseInt(m[0], 10) : NaN; };
 function cmpNo(a, b) {
-  const at = no => /^\s*\d/.test(no || '') ? numPart(no) : NaN;      // E1、GAR、R/RGB 這類代號排在最後
+  const at = no => /^\s*\d/.test(no || '') ? numPart(no) : NaN;      // E1、GRA、R/RGB 這類代號排在最後
   const x = at(a.no), y = at(b.no);
   return (isNaN(x) ? Infinity : x) - (isNaN(y) ? Infinity : y);
 }
@@ -258,7 +258,7 @@ const current = g => g.by[state.meta.lang || 'ja'] || seriesOf(g)[0];
 const listLangs = () => state.meta.langs && state.meta.langs.length ? state.meta.langs : ['ja', 'tw'];
 const shown = g => seriesOf(g).filter(s => !langOf(s) || listLangs().includes(langOf(s)));
 /** 同一張卡在另一個語言版本裡的對應：靠編號；能量卡兩邊代號不同，另外對照 */
-const ENERGY = ['GAR', 'FIR', 'WAT', 'LIG', 'PSY', 'FIG', 'DAR', 'MET'];
+const ENERGY = ['GRA', 'FIR', 'WAT', 'LIG', 'PSY', 'FIG', 'DAR', 'MET'];
 function pairKey(no) {
   no = String(no || '').trim();
   const e = ENERGY.indexOf(no); if (e >= 0) return 'E' + (e + 1);
@@ -827,7 +827,7 @@ $('#file-import').addEventListener('change', async e => {
             state.tab = null; sync.replaceNext = true; await loadCatalog(); save(); m.close(); render(); toast('已用備份取代');
           } }, '取代'),
           h('button', { class: 'btn', onclick: () => {
-            const r = mergeBackup(j.collection, j.listings); save(); m.close(); render();
+            const r = mergeBackup(normalize(j.collection), j.listings); save(); m.close(); render();
             toast(`已合併：新增點亮 ${r.lit} 張、新增卡片 ${r.add} 張、行情 ${r.ls} 筆`);
           } }, '合併'))));
     } else if (Array.isArray(j.series)) {                            // 系列檔 → 合併
