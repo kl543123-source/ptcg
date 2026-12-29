@@ -119,7 +119,7 @@ function save() {
   }, 250);
 }
 // 切到背景 / 關閉前立刻存一次
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { kv.set('db', state.db); kv.set('listings', state.listings); kv.set('meta', state.meta); sync.flush(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && !location.hash.startsWith('#v=')) { kv.set('db', state.db); kv.set('listings', state.listings); kv.set('meta', state.meta); sync.flush(); } });
 
 // ───────────── 行情計算 ─────────────
 function listingsFor(key, includeIgnored) {
@@ -273,6 +273,7 @@ function renderSeries(view, sr) {
       if (f.rarities.size && !f.rarities.has(c.rarity || '')) return false;
       if (f.status === 'owned' && !c.owned) return false;
       if (f.status === 'missing' && c.owned) return false;
+      if (f.status === 'dup' && qtyOf(c) < 2) return false;
       if (f.status === 'want' && !(c.want && !c.owned)) return false;
       if (q && !`${c.no} ${c.name} ${c.rarity}`.toLowerCase().includes(q)) return false;
       return true;
@@ -300,9 +301,10 @@ function renderSeries(view, sr) {
         h('button', { class: 'btn ghost small', onclick: () => openSeriesSettings(sr) }, '⚙ 系列設定'))),
     h('div', { class: 'toolbar' },
       h('input', { type: 'search', placeholder: '搜尋編號 / 名稱', value: f.q, oninput: e => { f.q = e.target.value; drawGrid(); } }),
-      h('div', { class: 'seg' }, segBtn('all', '全部'), segBtn('owned', '已收'), segBtn('missing', '未收'), segBtn('want', '想要')),
+      h('div', { class: 'seg' }, segBtn('all', '全部'), segBtn('owned', '已收'), segBtn('missing', '未收'), segBtn('dup', '可交換'), segBtn('want', '想要')),
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn small', onclick: () => openQuickLight(sr, refresh) }, '⚡ 開盒登錄'),
+      h('button', { class: 'btn ghost small', onclick: () => openShare(sr) }, '分享'),
       h('button', { class: 'btn ghost small', onclick: () => openCardForm(sr, null, refresh) }, '＋ 新增卡片'),
       h('button', { class: 'btn ghost small', onclick: () => openBulk(sr, refresh) }, '批次匯入'),
       h('label', { class: 'btn ghost small' }, '批次選圖',
@@ -840,8 +842,80 @@ function openSync() {
 }
 $('#btn-sync').addEventListener('click', openSync);
 
+// ───────────── 分享：唯讀連結 / HTML 檔 ─────────────
+const esc = v => String(v ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+const SHARE_CSS = `body{margin:0;background:#12141c;color:#e8eaf2;font:15px/1.5 "PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+.sh{max-width:1200px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) 10px 40px}.sh h1{font-size:20px;margin:0 0 2px}.sh p{margin:0 0 12px;color:#a3a9bd;font-size:13px}
+.sh input{position:absolute;opacity:0;pointer-events:none}.sh .f{display:flex;border:1px solid #2f3448;border-radius:8px;overflow:hidden;margin-bottom:12px}
+.sh .f label{flex:1;text-align:center;padding:9px 0;font-size:14px;color:#a3a9bd;cursor:pointer}
+#f-all:checked~.f [for=f-all],#f-owned:checked~.f [for=f-owned],#f-missing:checked~.f [for=f-missing],#f-dup:checked~.f [for=f-dup],#f-want:checked~.f [for=f-want]{background:#232738;color:#ffcb05;font-weight:700}
+.sh .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:8px}
+#f-owned:checked~.g>:not(.o),#f-missing:checked~.g>.o,#f-dup:checked~.g>:not(.d),#f-want:checked~.g>:not(.w){display:none}
+.sh .c{min-width:0;background:#1b1e2a;border:1px solid #2f3448;border-radius:9px;padding:4px;font-size:11px;color:#a3a9bd}.sh .c.o{border-color:#8a7400;color:#e8eaf2}.sh .c.w{border-color:#ffcb05}
+.sh .i{aspect-ratio:63/88;background:#232738;border-radius:6px;overflow:hidden}.sh .i img{width:100%;height:100%;object-fit:contain;display:block}
+.sh .c:not(.o) img{filter:grayscale(1) brightness(.72);opacity:.6}
+.sh .t{display:flex;justify-content:space-between;margin-top:4px}.sh .t b{color:#ffcb05;font-size:13px}.sh .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh .own{display:inline-block;margin-top:20px;color:#7ab0ff}`;
+function shareBody(sr, cards, status, date) {
+  const own = cards.filter(c => qtyOf(c)).length;
+  const tabs = [['all', '全部'], ['owned', '已收'], ['missing', '未收'], ['dup', '可交換'], ['want', '想要']];
+  return `<div class="sh"><h1>${esc(sr.name)}</h1><p>已收 ${own} / ${cards.length}・${esc(date)}</p>` +
+    tabs.map(([k]) => `<input type="radio" name="f" id="f-${k}"${k === status ? ' checked' : ''}>`).join('') +
+    `<div class="f">${tabs.map(([k, n]) => `<label for="f-${k}">${n}</label>`).join('')}</div><div class="g">` +
+    cards.map(c => {
+      const q = qtyOf(c), a = imageSrc(sr, c) || c.image2 || '', b = a !== c.image2 && c.image2 || '';
+      return `<div class="c${q ? ' o' : ''}${q > 1 ? ' d' : ''}${!q && c.want ? ' w' : ''}"><div class="i">${a ? `<img loading="lazy" referrerpolicy="no-referrer" alt="${esc(c.name)}" src="${esc(a)}"${b ? ` data-b="${esc(b)}" onerror="this.onerror=null;this.src=this.dataset.b"` : ''}>` : ''}</div>` +
+        `<div class="t"><span>${esc(c.no)} ${esc(c.rarity)}</span>${q ? `<b>×${q}</b>` : c.want ? '<b>★</b>' : ''}</div><div class="n">${esc(c.name)}</div></div>`;
+    }).join('') + '</div></div>';
+}
+const today = () => { const d = new Date(); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
+/** 連結格式 #v=系列序號.日期.每張一碼（0-9a-y=張數、z=想要）；順序依 catalog.json，日後卡表只能往後加 */
+function shareLink(sr, idx, base, status) {
+  const code = base.cards.map(b => {
+    const c = sr.cards.find(x => (b.officialId && x.officialId === b.officialId) || (!x.officialId && x.no === b.no)); if (!c) return '0';
+    return qtyOf(c) ? Math.min(34, qtyOf(c)).toString(36) : c.want ? 'z' : '0';
+  }).join('').replace(/0+$/, '');
+  return `${location.origin}${location.pathname}#v=${idx}.${today().replace(/\//g, '-')}.${status}.${code}`;
+}
+async function getCatalog() { try { return await (await fetch('catalog.json')).json(); } catch (e) { return null; } }
+async function openShare(sr) {
+  const f = filtersFor(sr.id), q = f.q.trim().toLowerCase(), status = f.status;
+  const cards = sr.cards.filter(c => (!f.rarities.size || f.rarities.has(c.rarity || '')) && (!q || `${c.no} ${c.name} ${c.rarity}`.toLowerCase().includes(q))).sort(cmpNo);
+  const cat = await getCatalog(), idx = cat ? cat.series.findIndex(s => s.name === sr.name) : -1;
+  const link = idx < 0 ? '' : shareLink(sr, idx, cat.series[idx], status);
+  const m = modal('分享「' + sr.name + '」', h('div', {},
+    h('p', { class: 'hint' }, '對方只能看，不能改你的紀錄。內容是現在的樣子，之後有變動要再分享一次。'),
+    link ? h('div', { class: 'field' },
+      h('button', { class: 'btn', onclick: async () => {
+        try { if (navigator.share) { await navigator.share({ title: sr.name, url: link }); m.close(); return; } } catch (e) { if (e.name === 'AbortError') return; }
+        try { await navigator.clipboard.writeText(link); toast('已複製連結'); m.close(); } catch (e) { prompt('複製這個連結：', link); }
+      } }, '分享連結'),
+      h('span', { class: 'hint' }, '整個系列，點開就能看，最適合貼到 LINE。')) : h('p', { class: 'hint' }, '自己新增的系列不能用連結分享，請輸出 HTML。'),
+    h('div', { class: 'field' },
+      h('button', { class: 'btn ghost', onclick: async () => {
+        const html = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(sr.name)}</title><style>${SHARE_CSS}</style></head><body>${shareBody(sr, cards, status, today())}</body></html>`;
+        const file = new File([html], `${sr.name.replace(/[【】\\/:*?"<>|]/g, ' ').trim().replace(/\s+/g, '-')}-${today().replace(/\//g, '-')}.html`, { type: 'text/html' });
+        try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); m.close(); return; } } catch (e) { if (e.name === 'AbortError') return; }
+        const a = h('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove(); m.close();
+      } }, '輸出 HTML 檔'),
+      h('span', { class: 'hint' }, `目前頁面的 ${cards.length} 張（會套用你選的稀有度和搜尋）。看卡圖需要網路。`))));
+}
+/** 用分享連結打開：只顯示，完全不讀寫這支手機上的收藏 */
+async function renderShared() {
+  const [i, date, status, code = ''] = decodeURIComponent(location.hash.slice(3)).split('.');
+  const cat = await getCatalog(), base = cat && cat.series[+i];
+  if (!base) { document.body.innerHTML = '<p style="padding:24px">這個分享連結打不開，請確認網路，或請對方重新分享。</p>'; return; }
+  const sr = { name: base.name, cards: base.cards.map((c, k) => { const v = code[k] || '0', n = v === 'z' ? 0 : parseInt(v, 36) || 0; return { ...c, qty: n, owned: n > 0, want: v === 'z' }; }) };
+  document.querySelector('link[rel=stylesheet]').remove();
+  document.head.append(h('style', {}, SHARE_CSS)); document.title = sr.name;
+  document.body.innerHTML = shareBody(sr, sr.cards.slice().sort(cmpNo), ['all', 'owned', 'missing', 'dup', 'want'].includes(status) ? status : 'all', date.replace(/-/g, '/'));
+  $('.sh').append(h('a', { class: 'own', href: location.pathname }, '建立自己的圖鑑 →'));
+}
+
 // ───────────── 啟動 ─────────────
+window.addEventListener('hashchange', () => location.reload());
 (async function init() {
+  if (location.hash.startsWith('#v=')) return renderShared();
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   const db = await kv.get('db'); if (db && Array.isArray(db.series)) state.db = normalize(db);
   const ls = await kv.get('listings'); if (Array.isArray(ls)) state.listings = ls;
