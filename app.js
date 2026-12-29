@@ -95,8 +95,11 @@ function filtersFor(id) {
   return state.filters[id] || (state.filters[id] = { rarities: new Set(), status: 'all', q: '' });
 }
 const findSeries = id => state.db.series.find(x => x.id === id);
-/** 有中文名就顯示中文；name 一律保留原文（合併資料時用來比對） */
-const label = c => c.zh || c.name || '';
+/** 卡名顯示原文；中文名 zh 只用在搜尋和詳情 */
+const label = c => c.name || '';
+/** 系列清單顯示用的中文名。資料裡的 name 不能改（同步、分享連結靠它比對） */
+const SERIES_LABEL = { '【日】カードセット PROMO': '【日】卡牌套組 PROMO' };
+const srLabel = sr => SERIES_LABEL[sr.name] || sr.name;
 const hay = c => `${c.no} ${c.name} ${c.zh || ''} ${c.rarity}`.toLowerCase();
 const cardKey = (sr, c) => `${sr.id}:${c.id}`;
 /** 張數是唯一依據；owned 由張數推得。t = 最後修改時間（多台裝置同步時，以較新的為準） */
@@ -224,7 +227,7 @@ function renderTabs() {
   state.db.series.forEach(sr => {
     const own = sr.cards.filter(c => c.owned).length;
     nav.append(h('button', { class: 'tab' + (state.tab === sr.id ? ' active' : ''), onclick: () => go(sr.id) },
-      sr.name, h('span', { class: 'cnt' }, `${own}/${sr.cards.length}`)));
+      srLabel(sr), h('span', { class: 'cnt' }, `${own}/${sr.cards.length}`)));
   });
   nav.append(h('button', { class: 'tab add', onclick: openAddSeries }, '＋ 新增系列'));
 }
@@ -298,7 +301,7 @@ function renderSeries(view, sr) {
 
   view.append(
     h('div', { class: 'series-head' },
-      h('div', {}, h('h2', {}, sr.name), h('div', { class: 'sub' }, sr.imageTemplate ? '已設定圖片網址規則' : '')),
+      h('div', {}, h('h2', {}, srLabel(sr)), h('div', { class: 'sub' }, sr.imageTemplate ? '已設定圖片網址規則' : '')),
       h('div', { class: 'progress' }, h('div', { class: 'bar' }, fillBar), progText),
       h('div', { class: 'row', style: { flex: '0 0 auto' } },
         h('button', { class: 'btn ghost small', onclick: () => openSeriesSettings(sr) }, '⚙ 系列設定'))),
@@ -527,7 +530,7 @@ function openDetail(seriesId, cardId) {
   const c = sr.cards.find(x => x.id === cardId); if (!c) return;
   const key = cardKey(sr, c);
   const body = h('div', {});
-  const m = modal(`${sr.name}｜${c.no ? '#' + c.no + ' ' : ''}${c.zh ? `${c.zh}（${c.name}）` : c.name || ''}`, body, { wide: true, onClose: () => { renderTabs(); state.refreshSeries && state.tab === sr.id && state.refreshSeries(); } });
+  const m = modal(`${srLabel(sr)}｜${c.no ? '#' + c.no + ' ' : ''}${c.zh ? `${c.name}（${c.zh}）` : c.name || ''}`, body, { wide: true, onClose: () => { renderTabs(); state.refreshSeries && state.tab === sr.id && state.refreshSeries(); } });
 
   function draw() {
     body.replaceChildren();
@@ -863,7 +866,7 @@ const SHARE_CSS = `body{margin:0;background:#12141c;color:#e8eaf2;font:15px/1.5 
 function shareBody(sr, cards, status, date) {
   const own = cards.filter(c => qtyOf(c)).length;
   const tabs = [['all', '全部'], ['owned', '已收'], ['missing', '未收'], ['dup', '可交換'], ['want', '想要']];
-  return `<div class="sh"><h1>${esc(sr.name)}</h1><p>已收 ${own} / ${cards.length}・${esc(date)}</p>` +
+  return `<div class="sh"><h1>${esc(srLabel(sr))}</h1><p>已收 ${own} / ${cards.length}・${esc(date)}</p>` +
     tabs.map(([k]) => `<input type="radio" name="f" id="f-${k}"${k === status ? ' checked' : ''}>`).join('') +
     `<div class="f">${tabs.map(([k, n]) => `<label for="f-${k}">${n}</label>`).join('')}</div><div class="g">` +
     cards.map(c => {
@@ -887,18 +890,18 @@ async function openShare(sr) {
   const cards = sr.cards.filter(c => (!f.rarities.size || f.rarities.has(c.rarity || '')) && (!q || hay(c).includes(q))).sort(cmpNo);
   const cat = await getCatalog(), idx = cat ? cat.series.findIndex(s => s.name === sr.name) : -1;
   const link = idx < 0 ? '' : shareLink(sr, idx, cat.series[idx], status);
-  const m = modal('分享「' + sr.name + '」', h('div', {},
+  const m = modal('分享「' + srLabel(sr) + '」', h('div', {},
     h('p', { class: 'hint' }, '對方只能看，不能改你的紀錄。內容是現在的樣子，之後有變動要再分享一次。'),
     link ? h('div', { class: 'field' },
       h('button', { class: 'btn', onclick: async () => {
-        try { if (navigator.share) { await navigator.share({ title: sr.name, url: link }); m.close(); return; } } catch (e) { if (e.name === 'AbortError') return; }
+        try { if (navigator.share) { await navigator.share({ title: srLabel(sr), url: link }); m.close(); return; } } catch (e) { if (e.name === 'AbortError') return; }
         try { await navigator.clipboard.writeText(link); toast('已複製連結'); m.close(); } catch (e) { prompt('複製這個連結：', link); }
       } }, '分享連結'),
       h('span', { class: 'hint' }, '整個系列，點開就能看，最適合貼到 LINE。')) : h('p', { class: 'hint' }, '自己新增的系列不能用連結分享，請輸出 HTML。'),
     h('div', { class: 'field' },
       h('button', { class: 'btn ghost', onclick: async () => {
-        const html = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(sr.name)}</title><style>${SHARE_CSS}</style></head><body>${shareBody(sr, cards, status, today())}</body></html>`;
-        const file = new File([html], `${sr.name.replace(/[【】\\/:*?"<>|]/g, ' ').trim().replace(/\s+/g, '-')}-${today().replace(/\//g, '-')}.html`, { type: 'text/html' });
+        const html = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(srLabel(sr))}</title><style>${SHARE_CSS}</style></head><body>${shareBody(sr, cards, status, today())}</body></html>`;
+        const file = new File([html], `${srLabel(sr).replace(/[【】\\/:*?"<>|]/g, ' ').trim().replace(/\s+/g, '-')}-${today().replace(/\//g, '-')}.html`, { type: 'text/html' });
         try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); m.close(); return; } } catch (e) { if (e.name === 'AbortError') return; }
         const a = h('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove(); m.close();
       } }, '輸出 HTML 檔'),
@@ -911,7 +914,7 @@ async function renderShared() {
   if (!base) { document.body.innerHTML = '<p style="padding:24px">這個分享連結打不開，請確認網路，或請對方重新分享。</p>'; return; }
   const sr = { name: base.name, cards: base.cards.map((c, k) => { const v = code[k] || '0', n = v === 'z' ? 0 : parseInt(v, 36) || 0; return { ...c, qty: n, owned: n > 0, want: v === 'z' }; }) };
   document.querySelector('link[rel=stylesheet]').remove();
-  document.head.append(h('style', {}, SHARE_CSS)); document.title = sr.name;
+  document.head.append(h('style', {}, SHARE_CSS)); document.title = srLabel(sr);
   document.body.innerHTML = shareBody(sr, sr.cards.slice().sort(cmpNo), ['all', 'owned', 'missing', 'dup', 'want'].includes(status) ? status : 'all', date.replace(/-/g, '/'));
   $('.sh').append(h('a', { class: 'own', href: location.pathname }, '建立自己的圖鑑 →'));
 }
