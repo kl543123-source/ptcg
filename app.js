@@ -166,7 +166,8 @@ function sortedRarities(sr) {
 }
 const numPart = no => { const m = String(no || '').match(/\d+/); return m ? parseInt(m[0], 10) : NaN; };
 function cmpNo(a, b) {
-  const x = numPart(a.no), y = numPart(b.no);
+  const at = no => /^\s*\d/.test(no || '') ? numPart(no) : NaN;      // E1、GAR、R/RGB 這類代號排在最後
+  const x = at(a.no), y = at(b.no);
   return (isNaN(x) ? Infinity : x) - (isNaN(y) ? Infinity : y);
 }
 function imageSrc(sr, c) {
@@ -221,15 +222,52 @@ function modal(title, body, opts = {}) {
 const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('span', { class: 'hint' }, hint));
 
 // ───────────── 切換系列 ─────────────
-function go(tab) { state.tab = tab; filtersFor(tab).series = new Set([tab]); render(); }   // 換系列時，勾選回到只看這個系列
+/** 資料裡日版、繁中版是兩個系列（【日】X、【繁中】X），畫面上合成一套。先後順序照 db.series */
+const LANGS = [['ja', '日', '【日】'], ['tw', '繁', '【繁中】']];
+const langOf = sr => { const l = LANGS.find(x => srLabel(sr).startsWith(x[2])); return l ? l[0] : ''; };
+function groupsAll() {
+  const map = new Map();
+  state.db.series.forEach(sr => {
+    const lang = langOf(sr), full = srLabel(sr), name = lang ? full.slice(LANGS.find(x => x[0] === lang)[2].length).trim() : full;
+    let g = map.get(name);
+    if (!g || (g.by[lang])) { g = { key: g ? full + sr.id : name, name, by: {} }; map.set(g.key, g); }   // 同名同語言時各自成一套
+    g.by[lang] = sr;
+  });
+  return [...map.values()];
+}
+const seriesOf = g => ['ja', 'tw', ''].map(l => g.by[l]).filter(Boolean);
+const groupOf = sr => groupsAll().find(g => seriesOf(g).some(s => s.id === sr.id));
+/** 卡片頁目前看的語言；這套沒有該語言時就看它有的那個 */
+const current = g => g.by[state.meta.lang || 'ja'] || seriesOf(g)[0];
+/** 清單要列出哪些語言（至少一個） */
+const listLangs = () => state.meta.langs && state.meta.langs.length ? state.meta.langs : ['ja', 'tw'];
+const shown = g => seriesOf(g).filter(s => !langOf(s) || listLangs().includes(langOf(s)));
+/** 同一張卡在另一個語言版本裡的對應：靠編號；能量卡兩邊代號不同，另外對照 */
+const ENERGY = ['GAR', 'FIR', 'WAT', 'LIG', 'PSY', 'FIG', 'DAR', 'MET'];
+function pairKey(no) {
+  no = String(no || '').trim();
+  const e = ENERGY.indexOf(no); if (e >= 0) return 'E' + (e + 1);
+  if (/^\d+(\/|$)/.test(no)) { const n = parseInt(no, 10); return n === 152 ? '151' : String(n); }   // 151、152 在繁中版是同一筆
+  return no;
+}
+function matesFor(sr) {
+  const g = groupOf(sr), other = g && ['ja', 'tw'].map(l => g.by[l]).find(s => s && s.id !== sr.id);
+  if (!other || !langOf(sr)) return null;
+  const map = new Map(); other.cards.forEach(c => { const k = pairKey(c.no); if (!map.has(k)) map.set(k, c); });
+  return { lang: langOf(sr), get: c => map.get(pairKey(c.no)) };
+}
+
+function go(key) { state.tab = key; const f = filtersFor(key); f.series = new Set([key]); f.open = false; render(); }   // 換系列時，回到只看這一套
+/** 新增或指定某個系列時用：連語言一起切過去 */
+function goSeries(sr) { const l = langOf(sr); if (l) state.meta.lang = l; go(groupOf(sr).key); }
 
 function render() {
-  if (!findSeries(state.tab)) state.tab = state.db.series[0] ? state.db.series[0].id : null;
+  const gs = groupsAll(), g = gs.find(x => x.key === state.tab) || gs[0];
+  state.tab = g ? g.key : null;
   const view = $('#view');
   view.replaceChildren();
-  const sr = findSeries(state.tab);
-  if (!sr) return renderEmpty(view);
-  renderSeries(view, sr);
+  if (!g) return renderEmpty(view);
+  renderSeries(view, g);
 }
 function renderEmpty(view) {
   view.append(h('div', { class: 'empty' },
@@ -239,31 +277,33 @@ function renderEmpty(view) {
 }
 
 // ───────────── 系列頁 ─────────────
-function renderSeries(view, sr) {
-  const f = filtersFor(sr.id);
+function renderSeries(view, group) {
+  const f = filtersFor(group.key), sr = current(group);
   const fillBar = h('i'), progText = h('span');
   const chipsWrap = h('div', { class: 'chips' });
   const grid = h('div', { class: 'grid' });
-  // 標題本身就是切換系列的選單：上面疊一個透明的原生 <select>，在 iPhone 會跳出系統選單
-  const title = h('span'), sel = h('select', { 'aria-label': '切換系列', onchange: e => {
-    if (e.target.value === '+') { drawSelect(); openAddSeries(); } else go(e.target.value);
-  } });
-  function drawSelect() {
-    const ps = picked(), one = ps.length === 1 ? ps[0].id : '';
-    sel.replaceChildren(
-      one ? '' : h('option', { value: '', disabled: true }, `已勾選 ${ps.length} 個系列`),
-      ...state.db.series.map(s => h('option', { value: s.id }, `${srLabel(s)}（${s.cards.filter(c => c.owned).length}/${s.cards.length}）`)),
-      h('option', { value: '+' }, '＋ 新增系列…'));
-    sel.value = one;                       // 勾選多個時停在提示項，才能再選回目前的系列
+  const title = h('span'), picker = h('div', { class: 'picker' });
+  const titleBtn = h('button', { class: 'switch', onclick: () => { f.open = !f.open; drawPicker(); } }, title, h('i', {}, '▾'));
+  if (!f.series) f.series = new Set([group.key]);
+  const groupsOn = () => groupsAll().filter(g => f.series.has(g.key));
+  const single = () => { const on = groupsOn(); return on.length === 1 ? on[0] : null; };
+  /** 看一套：只看切換鈕選的語言；看多套：清單勾選的語言都列出來，各自一段 */
+  const picked = () => single() ? [current(single())] : groupsOn().flatMap(shown);
+  // 日／繁切換：這套兩種都有時才出現
+  const langSwitch = h('div', { class: 'seg lang', role: 'group', 'aria-label': '切換語言' });
+  function drawLang() {
+    const g = single(), two = g && g.by.ja && g.by.tw;
+    langSwitch.hidden = !two;
+    langSwitch.replaceChildren(...(two ? LANGS.map(([l, n]) => h('button', { class: current(g) === g.by[l] ? 'on' : '', 'aria-pressed': String(current(g) === g.by[l]), onclick: () => {
+      if (current(g) === g.by[l]) return;
+      const y = scrollY; state.meta.lang = l; kv.set('meta', state.meta); state.tab = g.key; filtersFor(g.key).series = new Set([g.key]); render(); scrollTo(0, y);
+    } }, n)) : []));
   }
-  const picker = h('div', { class: 'picker' });
-  if (!f.series) f.series = new Set([sr.id]);
-  const picked = () => state.db.series.filter(s => f.series.has(s.id));
 
   function drawProgress() {
-    drawSelect();
-    const ps = picked(), cards = ps.flatMap(s => s.cards);
-    title.textContent = ps.length === 1 ? srLabel(ps[0]) : ps.length ? `${ps.length} 個系列` : srLabel(sr);
+    drawLang();
+    const ps = picked(), one = single(), cards = ps.flatMap(s => s.cards);
+    title.textContent = one ? (one.by.ja && one.by.tw ? one.name : srLabel(ps[0])) : groupsOn().length ? `${groupsOn().length} 個系列` : '選擇系列';
     const total = cards.length, own = cards.filter(c => c.owned).length;
     const wants = cards.filter(c => c.want && !c.owned).length;
     fillBar.style.width = total ? `${(own / total * 100).toFixed(1)}%` : '0';
@@ -282,23 +322,39 @@ function renderSeries(view, sr) {
     }, r || '(無)')));
   }
   function drawPicker() {
-    const all = state.db.series, ps = picked(), names = { all: '全部', owned: '已收', missing: '未收', dup: '可交換', want: '想要' };
-    if (all.length < 2) { picker.replaceChildren(); return; }
-    const redraw = () => { drawPicker(); drawProgress(); drawChips(); drawGrid(); };
-    const row = (text, count, checked, onchange, some) => {
-      const box = h('input', { type: 'checkbox', checked, onchange });
-      box.indeterminate = !!some;
-      return h('label', { class: 'pick' }, box, h('span', { class: 'pn' }, text), h('span', { class: 'pc' }, String(count)));
+    titleBtn.setAttribute('aria-expanded', String(!!f.open));
+    picker.hidden = !f.open;
+    if (!f.open) { picker.replaceChildren(); return; }
+    const all = groupsAll().filter(g => shown(g).length), on = all.filter(g => f.series.has(g.key));
+    const names = { all: '已收', owned: '已收', missing: '未收', dup: '可交換', want: '想要' };
+    const n = s => f.status === 'all' ? s.cards.filter(c => c.owned).length : matches(s).length;
+    const sum = list => {                       // 「日67 繁3」，0 不寫
+      const by = ['ja', 'tw', ''].map(l => [l, list.filter(s => langOf(s) === l).reduce((a, s) => a + n(s), 0)]).filter(([, v]) => v);
+      return by.map(([l, v]) => (l ? LANGS.find(x => x[0] === l)[1] : '') + v).join(' ') || '0';
     };
+    const redraw = () => { drawPicker(); drawProgress(); drawChips(); drawGrid(); };
+    const box = (checked, onchange, name, some) => { const b = h('input', { type: 'checkbox', checked, onchange, 'aria-label': name }); b.indeterminate = !!some; return h('label', { class: 'pick-box' }, b); };
+    const two = groupsAll().some(g => g.by.ja) && groupsAll().some(g => g.by.tw);
     picker.replaceChildren(
-      h('button', { class: 'pick-head', 'aria-expanded': String(!!f.open), onclick: () => { f.open = !f.open; drawPicker(); } },
-        h('span', {}, '系列：', h('b', {}, ps.length === all.length ? `全部 ${all.length} 個` : ps.length === 1 ? srLabel(ps[0]) : `已勾選 ${ps.length} 個`)),
-        h('span', {}, f.open ? '收合 ▴' : '勾選 ▾')));
-    if (!f.open) return;
-    picker.append(h('div', { class: 'pick-list' },
-      row(`全選（${names[f.status]}）`, all.reduce((n, s) => n + matches(s).length, 0), ps.length === all.length,
-        e => { f.series = new Set(e.target.checked ? all.map(s => s.id) : [sr.id]); redraw(); }, ps.length && ps.length < all.length),
-      all.map(s => row(srLabel(s), matches(s).length, f.series.has(s.id), e => { e.target.checked ? f.series.add(s.id) : f.series.delete(s.id); redraw(); }))));
+      two ? h('div', { class: 'pick pick-lang' }, h('span', { class: 'pn' }, '列出'),
+        LANGS.map(([l, t]) => { const isOn = listLangs().includes(l); return h('button', { class: 'chip' + (isOn ? ' on' : ''), 'aria-pressed': String(isOn), onclick: () => {
+          const next = isOn ? listLangs().filter(x => x !== l) : ['ja', 'tw'].filter(x => x === l || listLangs().includes(x));
+          if (!next.length) return toast('至少要留一種語言');
+          state.meta.langs = next;
+          if (next.length === 1) state.meta.lang = next[0];          // 只看一種語言時，卡片頁也跟著切過去
+          kv.set('meta', state.meta);
+          const left = groupsAll().filter(g => f.series.has(g.key) && shown(g).length);
+          if (!left.length) { const g = groupsAll().find(x => shown(x).length); if (g) { go(g.key); filtersFor(g.key).open = true; render(); } return; }
+          f.series = new Set(left.map(g => g.key)); const y = scrollY; render(); scrollTo(0, y);
+        } }, l === 'ja' ? '日文版' : '繁中版'); })) : '',
+      h('div', { class: 'pick' },
+        box(on.length === all.length, e => { f.series = new Set(e.target.checked ? all.map(g => g.key) : [group.key]); redraw(); }, '全選', on.length && on.length < all.length),
+        h('span', { class: 'pn' }, '全選'), h('span', { class: 'pc' }, `${names[f.status]} ${sum(all.flatMap(shown))}`)),
+      ...all.map(g => h('div', { class: 'pick' + (f.series.has(g.key) ? ' sel' : '') },
+        box(f.series.has(g.key), e => { e.target.checked ? f.series.add(g.key) : f.series.delete(g.key); redraw(); }, '一起看 ' + g.name),
+        h('button', { class: 'pn', onclick: () => go(g.key) }, g.name),
+        h('span', { class: 'pc' }, sum(shown(g))))),
+      h('button', { class: 'pick pick-add', onclick: openAddSeries }, '＋ 新增系列'));
   }
   function matches(s) {
     const q = f.q.trim().toLowerCase();
@@ -318,7 +374,8 @@ function renderSeries(view, sr) {
     if (!groups.length) grid.append(h('div', { class: 'no-result' }, !ps.length ? '請至少勾選一個系列' : ps.some(s => s.cards.length) ? '沒有符合篩選的卡片' : '這個系列還沒有卡片，按上方「批次匯入」或「新增卡片」。'));
     groups.forEach(([s, list]) => {
       if (ps.length > 1) grid.append(h('h3', { class: 'group' }, srLabel(s), h('span', {}, `${list.length} 張卡`)));
-      list.forEach(c => grid.append(cardEl(s, c, light)));
+      const mates = matesFor(s);
+      list.forEach(c => grid.append(cardEl(s, c, light, mates)));
     });
     drawPicker();
   }
@@ -348,12 +405,11 @@ function renderSeries(view, sr) {
 
   view.append(
     h('div', { class: 'series-head' },
-      h('div', {}, h('h2', { class: 'switch' }, title, h('i', {}, '▾'), sel), h('div', { class: 'sub' }, sr.imageTemplate ? '已設定圖片網址規則' : '')),
+      h('div', { class: 'title-row' }, h('h2', {}, titleBtn), langSwitch), picker,
       h('div', { class: 'progress' }, h('div', { class: 'bar' }, fillBar), progText)),
     h('div', { class: 'toolbar' },
       h('input', { type: 'search', placeholder: '搜尋編號 / 名稱', value: f.q, oninput: e => { f.q = e.target.value; drawGrid(); } }),
       h('div', { class: 'seg' }, segBtn('all', '全部'), segBtn('owned', '已收'), segBtn('missing', '未收'), segBtn('dup', '可交換'), segBtn('want', '想要')),
-      picker,
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn small', onclick: () => openQuickLight(sr, refresh) }, '⚡ 開盒登錄'),
       h('button', { class: 'btn ghost small', onclick: () => openShare(picked(), f) }, '分享'),
@@ -365,11 +421,13 @@ function renderSeries(view, sr) {
   state.refreshSeries = refresh;
 }
 
-function cardEl(sr, c, light) {
+function cardEl(sr, c, light, mates) {
   const el = h('div', {});
   const art = h('div', { class: 'art' }, artImg(sr, c),
     h('span', { class: 'no' }, c.no || '—'),
     c.rarity ? h('span', { class: `rar r-${rarClass(c.rarity)}` }, c.rarity) : null);
+  const mate = mates && mates.get(c), badge = h('span', { class: 'both', hidden: true });
+  art.append(badge);
   const extra = h('div', { class: 'extra' });
   const num = h('input', { class: 'qty-num', type: 'text', inputMode: 'numeric', 'aria-label': '張數',
     onfocus: e => e.target.select(),
@@ -388,6 +446,11 @@ function cardEl(sr, c, light) {
     const wanted = !c.owned && c.want, price = wanted ? minPrice(sr, c) : null;
     el.className = `card ${c.owned ? 'owned' : 'dim'}${wanted ? ' want' : ''}`;
     num.value = qtyOf(c);
+    if (mate && qtyOf(mate)) {                                   // 另一個語言也有時才標「日2 繁1」，0 張不寫
+      const q = { [mates.lang]: qtyOf(c), [mates.lang === 'ja' ? 'tw' : 'ja']: qtyOf(mate) };
+      badge.textContent = LANGS.filter(([l]) => q[l]).map(([l, n]) => n + q[l]).join(' ');
+      badge.hidden = false;
+    } else badge.hidden = true;
     extra.replaceChildren(c.owned ? stepper :
       h('button', { class: 'want-btn' + (c.want ? ' on' : ''), onclick: e => { e.stopPropagation(); c.want = !c.want; c.t = Date.now(); save(); paint(); light(); } }, c.want ? '★ 想要中' : '☆ 想要'));
     if (price != null) extra.append(h('div', { class: 'price-chip' }, `最低 $${fmt(price)}`));
@@ -436,7 +499,7 @@ function openAddSeries() {
         if (!name.value.trim()) { name.focus(); return; }
         const sr = { id: uid(), name: name.value.trim(), imageTemplate: tpl.value.trim(), cards: [] };
         parseCards(bulk.value).forEach(p => sr.cards.push({ id: uid(), ...p, owned: false, want: false }));
-        state.db.series.push(sr); save(); m.close(); go(sr.id);
+        state.db.series.push(sr); save(); m.close(); goSeries(sr);
         toast(`已建立「${sr.name}」，共 ${sr.cards.length} 張卡`);
       } }, '建立'))));
   setTimeout(() => name.focus(), 30);
@@ -574,7 +637,7 @@ function openDetail(seriesId, cardId) {
   const c = sr.cards.find(x => x.id === cardId); if (!c) return;
   const key = cardKey(sr, c);
   const body = h('div', {});
-  const m = modal(`${srLabel(sr)}｜${c.no ? '#' + c.no + ' ' : ''}${c.zh ? `${c.name}（${c.zh}）` : c.name || ''}`, body, { wide: true, onClose: () => { state.refreshSeries && state.tab === sr.id && state.refreshSeries(); } });
+  const m = modal(`${srLabel(sr)}｜${c.no ? '#' + c.no + ' ' : ''}${c.zh ? `${c.name}（${c.zh}）` : c.name || ''}`, body, { wide: true, onClose: () => { state.refreshSeries && state.refreshSeries(); } });
 
   function draw() {
     body.replaceChildren();
