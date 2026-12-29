@@ -1,0 +1,25 @@
+PTCG 收藏圖鑑（手機版 v2）
+
+【A. 放上 GitHub（iPhone Safari）】
+ 1. 在「檔案」App 點 zip 解壓縮
+ 2. GitHub 建新的 repo，名稱 ptcg，選 Public（免費帳號的 Pages 需要公開；裡面只有程式，沒有你的收藏）
+ 3. Add file → Upload files → 選資料夾裡的全部檔案 → Commit
+    （檔案要直接在 repo 最上層，不要多包一層資料夾）
+ 4. Settings → Pages → Branch 選 main、/(root) → Save
+ 5. 等一兩分鐘，開 https://你的帳號.github.io/ptcg/ → 分享 → 加入主畫面
+
+【B. 讓收藏自動存到 GitHub】
+ 1. 再建一個 repo，名稱 ptcg-data，選 Private，勾選 Add a README
+ 2. 右上頭像 Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate
+    Repository access：Only select repositories → ptcg-data
+    Permissions：Contents → Read and write
+    到期後要重新產生一次，貼回網站即可
+ 3. 從主畫面圖示開網站 → 「GitHub 同步」→ 填帳號、ptcg-data、token → 連線
+ token 等於這個 repo 的鑰匙，不要貼給任何人，也不要貼到聊天裡。
+
+【C. 使用】
+ 點卡圖 +1（灰 → 彩色 → ×2 …）；下方 − ＋ 或直接改數字；改成 0 就變回灰色。
+ 開盒登錄：可輸入 1 5 5 137 或 101-127。
+
+【D. 從舊網址搬家】
+ 舊網站「備份」→ 新網站「還原／匯入」→ 合併。

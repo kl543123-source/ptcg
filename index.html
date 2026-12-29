@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1b1e2a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PTCG圖鑑">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>PTCG 收藏圖鑑</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1><span class="ball"></span>PTCG 收藏圖鑑</h1>
+  <div class="top-actions">
+    <span id="save-state" class="save-state"></span>
+    <button class="btn ghost" id="btn-sync">GitHub 同步</button>
+    <button class="btn ghost" id="btn-export">備份</button>
+    <label class="btn ghost">還原／匯入<input type="file" id="file-import" accept=".json,application/json" hidden></label>
+  </div>
+</header>
+<nav id="tabs" class="tabs"></nav>
+<div id="backup-bar" class="backup-bar" hidden></div>
+<main id="view"></main>
+<div id="modal-root"></div>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

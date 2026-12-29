@@ -1,0 +1,855 @@
+'use strict';
+/* PTCG 收藏圖鑑 — 前端（無框架）
+ * 資料：state.db（系列/卡片，由網站寫入）、state.listings（行情紀錄，爬蟲與網站共用）
+ */
+
+// ───────────── 小工具 ─────────────
+const $ = (s, r = document) => r.querySelector(s);
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k in el) { try { el[k] = v; } catch (e) { el.setAttribute(k, v); } }
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const SVGNS = 'http://www.w3.org/2000/svg';
+function s(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  for (const kid of kids.flat()) if (kid != null) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const fmt = n => Number(n).toLocaleString('en-US');
+const pad2 = n => String(n).padStart(2, '0');
+function fmtDate(iso, withTime) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const base = `${d.getMonth() + 1}/${d.getDate()}`;
+  return withTime ? `${base} ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : base;
+}
+
+// ───────────── 本機儲存（IndexedDB，備援 localStorage）─────────────
+const DBNAME = 'ptcg-tracker', STORE = 'kv';
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DBNAME, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+const kv = {
+  async get(k) {
+    try {
+      const d = await idb();
+      return await new Promise((res, rej) => { const q = d.transaction(STORE).objectStore(STORE).get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    } catch (e) { try { return JSON.parse(localStorage.getItem('ptcg:' + k)); } catch (e2) { return undefined; } }
+  },
+  async set(k, v) {
+    try {
+      const d = await idb();
+      await new Promise((res, rej) => { const t = d.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); });
+    } catch (e) { localStorage.setItem('ptcg:' + k, JSON.stringify(v)); }
+  },
+};
+/** 上傳圖片：在手機上縮成 ≤480px 的 JPEG 存進資料庫（不需要伺服器） */
+function fileToDataUrl(file, max = 480) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('無法讀取圖片')); };
+    img.src = url;
+  });
+}
+
+// ───────────── 狀態 ─────────────
+const RARITY_ORDER = ['C', 'U', 'R', 'RR', 'RRR', 'PR', 'AR', 'SR', 'SAR', 'UR', 'HR', 'ACE', 'K', 'A', 'S', 'SSR', 'FUR', '再録', 'RGB', 'PROMO', '能量'];
+const state = {
+  meta: { lastBackup: null, dirty: 0 },
+  db: { version: 1, series: [] },
+  listings: [],
+  tab: null,
+  filters: {},
+  showIgnored: false,
+};
+
+function filtersFor(id) {
+  return state.filters[id] || (state.filters[id] = { rarities: new Set(), status: 'all', q: '' });
+}
+const findSeries = id => state.db.series.find(x => x.id === id);
+const cardKey = (sr, c) => `${sr.id}:${c.id}`;
+/** 張數是唯一依據；owned 由張數推得。t = 最後修改時間（多台裝置同步時，以較新的為準） */
+const qtyOf = c => c.owned ? Math.max(1, c.qty || 1) : 0;
+function setQty(c, n) {
+  n = Math.min(999, Math.max(0, Math.floor(Number(n) || 0)));
+  c.qty = n; c.owned = n > 0; c.t = Date.now();
+  if (n > 0) c.want = false;        // 入手後不再「想要」
+}
+function normalize(db) { db.series.forEach(sr => sr.cards.forEach(c => { c.qty = qtyOf(c); })); return db; }
+
+let saveTimer = null;
+function save() {
+  const el = $('#save-state');
+  el.textContent = '儲存中…';
+  state.meta.dirty = (state.meta.dirty || 0) + 1;
+  state.meta.unsynced = true;
+  renderBackupBar();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try { await kv.set('db', state.db); await kv.set('listings', state.listings); await kv.set('meta', state.meta); if (!sync.cfg) el.textContent = '✓ 已存在手機'; sync.schedule(); }
+    catch (e) { el.textContent = '⚠ 儲存失敗'; toast('儲存失敗：' + e.message); }
+  }, 250);
+}
+// 切到背景 / 關閉前立刻存一次
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { kv.set('db', state.db); kv.set('listings', state.listings); kv.set('meta', state.meta); sync.flush(); } });
+
+// ───────────── 行情計算 ─────────────
+function listingsFor(key, includeIgnored) {
+  return state.listings
+    .filter(l => l.cardKey === key && (includeIgnored || !l.ignored))
+    .sort((a, b) => new Date(a.firstSeen) - new Date(b.firstSeen));
+}
+function minPrice(sr, c) {
+  const ps = listingsFor(cardKey(sr, c)).map(l => l.price).filter(p => p != null);
+  return ps.length ? Math.min(...ps) : null;
+}
+/** 依時間順序標記：首次 / 新低（比之前所有紀錄都低） / 目前最低 */
+function annotate(list) {
+  let run = Infinity, first = true;
+  const priced = list.filter(l => l.price != null);
+  const gmin = priced.length ? Math.min(...priced.map(l => l.price)) : null;
+  return list.map(l => {
+    const a = { l, first: false, newLow: false, isMin: false };
+    if (l.price != null) {
+      if (first) a.first = true;
+      else if (l.price < run) a.newLow = true;
+      first = false;
+      run = Math.min(run, l.price);
+      a.isMin = l.price === gmin;
+    }
+    return a;
+  });
+}
+
+// ───────────── 稀有度 / 圖片 ─────────────
+const rarClass = r => (r || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'X';
+function sortedRarities(sr) {
+  const set = new Set(sr.cards.map(c => c.rarity || ''));
+  return [...set].sort((a, b) => {
+    const ia = RARITY_ORDER.indexOf(a.toUpperCase()), ib = RARITY_ORDER.indexOf(b.toUpperCase());
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+  });
+}
+const numPart = no => { const m = String(no || '').match(/\d+/); return m ? parseInt(m[0], 10) : NaN; };
+function cmpNo(a, b) {
+  const x = numPart(a.no), y = numPart(b.no);
+  return (isNaN(x) ? Infinity : x) - (isNaN(y) ? Infinity : y);
+}
+function imageSrc(sr, c) {
+  if (c.image) return c.image;
+  if (sr.imageTemplate && c.no) {
+    const n = numPart(c.no);
+    const raw = String(c.no).split('/')[0].trim();
+    return sr.imageTemplate
+      .replaceAll('{no}', raw)
+      .replaceAll('{no3}', isNaN(n) ? raw : String(n).padStart(3, '0'))
+      .replaceAll('{no4}', isNaN(n) ? raw : String(n).padStart(4, '0'))
+      .replaceAll('{num}', isNaN(n) ? raw : String(n));
+  }
+  return '';
+}
+function placeholder(c) {
+  return h('div', { class: 'ph' }, h('div', {}, c.name || '(未命名)'), h('small', {}, [c.no, c.rarity].filter(Boolean).join(' · ')));
+}
+function artImg(sr, c) {
+  const srcs = [imageSrc(sr, c), c.image2].filter(Boolean);     // 第一個來源失敗就換備用來源
+  if (!srcs.length) return placeholder(c);
+  let i = 0;
+  const img = h('img', { alt: c.name || '', loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer' });
+  img.addEventListener('load', () => { if (img.naturalWidth > img.naturalHeight) img.classList.add('wide'); });
+  img.addEventListener('error', () => { if (++i < srcs.length) img.src = srcs[i]; else img.replaceWith(placeholder(c)); });
+  img.src = srcs[0];
+  return img;
+}
+
+// ───────────── Toast / Modal ─────────────
+let toastTimer = null;
+function toast(msg, undo) {
+  const el = $('#toast');
+  el.replaceChildren(h('span', {}, msg));
+  if (undo) el.append(h('button', { onclick: () => { undo(); el.hidden = true; } }, '復原'));
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, undo ? 5000 : 3000);
+}
+
+function modal(title, body, opts = {}) {
+  const esc = e => { if (e.key === 'Escape') close(); };
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', esc); opts.onClose && opts.onClose(); };
+  const overlay = h('div', { class: 'overlay', onmousedown: e => { if (e.target === overlay) close(); } },
+    h('div', { class: 'modal' + (opts.wide ? ' wide' : ''), role: 'dialog' },
+      h('div', { class: 'modal-head' }, h('h2', {}, title), h('button', { class: 'x', onclick: close }, '✕')),
+      body));
+  $('#modal-root').append(overlay);
+  document.addEventListener('keydown', esc);
+  return { close };
+}
+const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('span', { class: 'hint' }, hint));
+
+// ───────────── 分頁列 ─────────────
+function renderTabs() {
+  const nav = $('#tabs');
+  nav.replaceChildren();
+  state.db.series.forEach(sr => {
+    const own = sr.cards.filter(c => c.owned).length;
+    nav.append(h('button', { class: 'tab' + (state.tab === sr.id ? ' active' : ''), onclick: () => go(sr.id) },
+      sr.name, h('span', { class: 'cnt' }, `${own}/${sr.cards.length}`)));
+  });
+  nav.append(h('button', { class: 'tab add', onclick: openAddSeries }, '＋ 新增系列'));
+}
+function go(tab) { state.tab = tab; render(); }
+
+function render() {
+  if (!findSeries(state.tab)) state.tab = state.db.series[0] ? state.db.series[0].id : null;
+  renderTabs();
+  const view = $('#view');
+  view.replaceChildren();
+  const sr = findSeries(state.tab);
+  if (!sr) return renderEmpty(view);
+  renderSeries(view, sr);
+}
+function renderEmpty(view) {
+  view.append(h('div', { class: 'empty' },
+    h('h2', {}, '還沒有任何系列'),
+    h('div', {}, '只在想收的系列才建立分頁；零散買到的單卡，也可以建一個「單卡收藏」系列放。'),
+    h('button', { class: 'btn', onclick: openAddSeries }, '＋ 新增第一個系列')));
+}
+
+// ───────────── 系列頁 ─────────────
+function renderSeries(view, sr) {
+  const f = filtersFor(sr.id);
+  const fillBar = h('i'), progText = h('span');
+  const chipsWrap = h('div', { class: 'chips' });
+  const grid = h('div', { class: 'grid' });
+
+  function drawProgress() {
+    const total = sr.cards.length, own = sr.cards.filter(c => c.owned).length;
+    const wants = sr.cards.filter(c => c.want && !c.owned).length;
+    fillBar.style.width = total ? `${(own / total * 100).toFixed(1)}%` : '0';
+    const dup = sr.cards.reduce((n, c) => n + Math.max(0, qtyOf(c) - 1), 0);
+    progText.textContent = `已收 ${own} / ${total}（${total ? Math.round(own / total * 100) : 0}%）· 重複 ${dup} · 想要 ${wants}`;
+  }
+  function drawChips() {
+    chipsWrap.replaceChildren();
+    const all = sortedRarities(sr);
+    if (!all.length) return;
+    chipsWrap.append(h('button', { class: 'chip' + (f.rarities.size ? '' : ' on'), onclick: () => { f.rarities.clear(); drawChips(); drawGrid(); } }, '全部稀有度'));
+    all.forEach(r => chipsWrap.append(h('button', {
+      class: 'chip' + (f.rarities.has(r) ? ' on' : ''),
+      onclick: () => { f.rarities.has(r) ? f.rarities.delete(r) : f.rarities.add(r); drawChips(); drawGrid(); },
+    }, r || '(無)')));
+  }
+  function visible() {
+    const q = f.q.trim().toLowerCase();
+    return sr.cards.filter(c => {
+      if (f.rarities.size && !f.rarities.has(c.rarity || '')) return false;
+      if (f.status === 'owned' && !c.owned) return false;
+      if (f.status === 'missing' && c.owned) return false;
+      if (f.status === 'want' && !(c.want && !c.owned)) return false;
+      if (q && !`${c.no} ${c.name} ${c.rarity}`.toLowerCase().includes(q)) return false;
+      return true;
+    }).sort(cmpNo);
+  }
+  function drawGrid() {
+    grid.replaceChildren();
+    const list = visible();
+    if (!list.length) grid.append(h('div', { class: 'no-result' }, sr.cards.length ? '沒有符合篩選的卡片' : '這個系列還沒有卡片，按上方「批次匯入」或「新增卡片」。'));
+    list.forEach(c => grid.append(cardEl(sr, c, light)));
+  }
+  function refresh() { drawProgress(); drawGrid(); renderTabs(); }
+  function light() { drawProgress(); renderTabs(); }            // 點卡片時只更新數字，不重畫整頁（圖片不會閃）
+
+  const segBtn = (val, label) => h('button', {
+    class: f.status === val ? 'on' : '',
+    onclick: e => { f.status = val; [...e.target.parentNode.children].forEach(b => b.classList.remove('on')); e.target.classList.add('on'); drawGrid(); },
+  }, label);
+
+  view.append(
+    h('div', { class: 'series-head' },
+      h('div', {}, h('h2', {}, sr.name), h('div', { class: 'sub' }, sr.imageTemplate ? '已設定圖片網址規則' : '')),
+      h('div', { class: 'progress' }, h('div', { class: 'bar' }, fillBar), progText),
+      h('div', { class: 'row', style: { flex: '0 0 auto' } },
+        h('button', { class: 'btn ghost small', onclick: () => openSeriesSettings(sr) }, '⚙ 系列設定'))),
+    h('div', { class: 'toolbar' },
+      h('input', { type: 'search', placeholder: '搜尋編號 / 名稱', value: f.q, oninput: e => { f.q = e.target.value; drawGrid(); } }),
+      h('div', { class: 'seg' }, segBtn('all', '全部'), segBtn('owned', '已收'), segBtn('missing', '未收'), segBtn('want', '想要')),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn small', onclick: () => openQuickLight(sr, refresh) }, '⚡ 開盒登錄'),
+      h('button', { class: 'btn ghost small', onclick: () => openCardForm(sr, null, refresh) }, '＋ 新增卡片'),
+      h('button', { class: 'btn ghost small', onclick: () => openBulk(sr, refresh) }, '批次匯入'),
+      h('label', { class: 'btn ghost small' }, '批次選圖',
+        h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: e => bulkImages(sr, e.target.files, refresh) }))),
+    chipsWrap, grid);
+  drawProgress(); drawChips(); drawGrid();
+  // 讓詳情視窗關閉後能刷新當前頁
+  state.refreshSeries = refresh;
+}
+
+function cardEl(sr, c, light) {
+  const el = h('div', {});
+  const art = h('div', { class: 'art' }, artImg(sr, c),
+    h('span', { class: 'no' }, c.no || '—'),
+    c.rarity ? h('span', { class: `rar r-${rarClass(c.rarity)}` }, c.rarity) : null);
+  const extra = h('div', { class: 'extra' });
+  const num = h('input', { class: 'qty-num', type: 'text', inputMode: 'numeric', 'aria-label': '張數',
+    onfocus: e => e.target.select(),
+    onkeydown: e => { if (e.key === 'Enter') e.target.blur(); },
+    onchange: e => change(e.target.value.replace(/[０-９]/g, d => '０１２３４５６７８９'.indexOf(d)).replace(/[^0-9]/g, '')) });
+  const stepper = h('div', { class: 'qty', onclick: e => e.stopPropagation() },
+    h('button', { 'aria-label': '減一張', onclick: () => change(qtyOf(c) - 1) }, '−'),
+    h('label', {}, '×', num),
+    h('button', { 'aria-label': '加一張', onclick: () => change(qtyOf(c) + 1) }, '＋'));
+  function change(n) {
+    const prev = { qty: qtyOf(c), want: c.want };
+    setQty(c, n); save(); paint(); light();
+    if (prev.qty > 0 && !c.owned) toast(`${c.name || c.no}：已歸零`, () => { setQty(c, prev.qty); c.want = prev.want; save(); paint(); light(); });
+  }
+  function paint() {
+    const wanted = !c.owned && c.want, price = wanted ? minPrice(sr, c) : null;
+    el.className = `card ${c.owned ? 'owned' : 'dim'}${wanted ? ' want' : ''}`;
+    num.value = qtyOf(c);
+    extra.replaceChildren(c.owned ? stepper :
+      h('button', { class: 'want-btn' + (c.want ? ' on' : ''), onclick: e => { e.stopPropagation(); c.want = !c.want; c.t = Date.now(); save(); paint(); light(); } }, c.want ? '★ 想要中' : '☆ 想要'));
+    if (price != null) extra.append(h('div', { class: 'price-chip' }, `最低 $${fmt(price)}`));
+  }
+  art.addEventListener('click', () => change(qtyOf(c) + 1));     // 點卡圖：0 → 1（變彩色）→ 2 → 3 …
+  el.append(art,
+    h('div', { class: 'meta' },
+      h('span', { class: 'nm', title: c.name }, c.name || '(未命名)'),
+      h('button', { class: 'info', title: '詳情 / 價格紀錄', onclick: () => openDetail(sr.id, c.id) }, 'ⓘ')),
+    extra);
+  paint();
+  return el;
+}
+
+// ───────────── 新增 / 設定系列 ─────────────
+function parseCards(text) {
+  const out = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    let parts = line.split(/[,，\t]+/).map(x => x.trim()).filter(Boolean);
+    if (parts.length === 1) {
+      const t = line.split(/\s+/);
+      if (t.length >= 3) parts = [t[0], t.slice(1, -1).join(' '), t[t.length - 1]];
+      else parts = t;
+    }
+    const [no, name, rarity, image] = parts;
+    if (!no) continue;
+    out.push({ no, name: name || '', rarity: (rarity || '').toUpperCase() === rarity ? rarity : (rarity || ''), image: image || '' });
+  }
+  return out;
+}
+const BULK_HINT = '每行一張：編號, 名稱, 稀有度, 圖片網址(選填)\n例：\n001/080, 妙蛙種子, C\n087/080, 烈空座, SAR\n也可用空白或 Tab 分隔：088 皮卡丘 AR';
+
+function openAddSeries() {
+  const name = h('input', { class: 'input', placeholder: '例如：綠寶石風暴', autofocus: true });
+  const tpl = h('input', { class: 'input', placeholder: 'https://example.com/cards/{no3}.png（選填）' });
+  const bulk = h('textarea', { placeholder: BULK_HINT });
+  const m = modal('新增系列', h('div', {},
+    field('系列名稱 *', name),
+    field('卡牌清單（選填，之後也能再匯入）', bulk, '稀有度直接寫你要的篩選標籤，例如 C / U / R / RR / AR / SR / SAR'),
+    field('圖片網址規則（選填）', tpl, '{no} = 編號、{no3} = 補零 3 位、{num} = 純數字。沒有規則也沒關係，之後可逐張貼網址或批次上傳。'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn ghost', onclick: () => m.close() }, '取消'),
+      h('button', { class: 'btn', onclick: () => {
+        if (!name.value.trim()) { name.focus(); return; }
+        const sr = { id: uid(), name: name.value.trim(), imageTemplate: tpl.value.trim(), cards: [] };
+        parseCards(bulk.value).forEach(p => sr.cards.push({ id: uid(), ...p, owned: false, want: false }));
+        state.db.series.push(sr); save(); m.close(); go(sr.id);
+        toast(`已建立「${sr.name}」，共 ${sr.cards.length} 張卡`);
+      } }, '建立'))));
+  setTimeout(() => name.focus(), 30);
+}
+
+function openSeriesSettings(sr) {
+  const name = h('input', { class: 'input', value: sr.name });
+  const tpl = h('input', { class: 'input', value: sr.imageTemplate || '', placeholder: 'https://example.com/cards/{no3}.png' });
+  const m = modal('系列設定', h('div', {},
+    field('系列名稱', name),
+    field('圖片網址規則', tpl, '只對「沒有個別圖片」的卡片生效。'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn danger', onclick: () => {
+        if (!confirm(`確定刪除「${sr.name}」與其 ${sr.cards.length} 張卡片的收藏紀錄？（可先匯出備份）`)) return;
+        state.db.series = state.db.series.filter(x => x.id !== sr.id); save(); m.close(); state.tab = null; render();
+      } }, '刪除系列'),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn', onclick: () => {
+        sr.name = name.value.trim() || sr.name; sr.imageTemplate = tpl.value.trim(); save(); m.close(); render();
+      } }, '儲存'))));
+}
+
+// ───────────── 新增 / 編輯卡片 ─────────────
+function openCardForm(sr, card, refresh) {
+  const isNew = !card;
+  const c = card || { id: uid(), no: '', name: '', rarity: '', image: '', owned: false, want: false };
+  const no = h('input', { class: 'input', value: c.no, placeholder: '087/080' });
+  const name = h('input', { class: 'input', value: c.name });
+  const rar = h('input', { class: 'input', value: c.rarity, setAttribute: null, placeholder: 'SAR', list: 'rar-list' });
+  const dl = h('datalist', { id: 'rar-list' }, [...new Set([...RARITY_ORDER, ...sortedRarities(sr)])].map(r => h('option', { value: r })));
+  const img = h('input', { class: 'input', value: c.image || '', placeholder: '圖片網址，或用下方選圖' });
+  const file = h('input', { type: 'file', accept: 'image/*', onchange: async e => {
+    if (!e.target.files[0]) return;
+    try { img.value = await fileToDataUrl(e.target.files[0]); toast('圖片已加入（儲存後生效）'); } catch (err) { toast('上傳失敗：' + err.message); }
+  } });
+  const m = modal(isNew ? '新增卡片' : '編輯卡片', h('div', {},
+    h('div', { class: 'row' }, field('編號', no), field('稀有度', rar)), dl,
+    field('名稱', name),
+    field('圖片網址', img), field('或從相簿選圖', file),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn ghost', onclick: () => m.close() }, '取消'),
+      h('button', { class: 'btn', onclick: () => {
+        Object.assign(c, { no: no.value.trim(), name: name.value.trim(), rarity: rar.value.trim(), image: img.value.trim() });
+        if (isNew) sr.cards.push(c);
+        save(); m.close(); refresh && refresh();
+      } }, '儲存'))));
+}
+
+function openBulk(sr, refresh) {
+  const ta = h('textarea', { placeholder: BULK_HINT });
+  const m = modal('批次匯入卡片', h('div', {},
+    field('卡牌清單', ta, '編號相同的卡片會更新名稱 / 稀有度 / 圖片，不會動到你的已收與想要狀態。'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn ghost', onclick: () => m.close() }, '取消'),
+      h('button', { class: 'btn', onclick: () => {
+        const rows = parseCards(ta.value);
+        let add = 0, upd = 0;
+        rows.forEach(p => {
+          const ex = sr.cards.find(c => c.no && c.no === p.no);
+          if (ex) { if (p.name) ex.name = p.name; if (p.rarity) ex.rarity = p.rarity; if (p.image) ex.image = p.image; upd++; }
+          else { sr.cards.push({ id: uid(), ...p, owned: false, want: false }); add++; }
+        });
+        save(); m.close(); refresh(); toast(`新增 ${add} 張、更新 ${upd} 張`);
+      } }, '匯入'))));
+}
+
+function openQuickLight(sr, refresh) {
+  const ta = h('textarea', { placeholder: '例如：1 2 5 12 87\n連號可用：101-127\n同一張抽到兩次就打兩次：5 5', rows: 4 });
+  const m = modal('開盒登錄：一次加多張', h('div', {},
+    field('輸入抽到的卡片編號', ta, '用空白、逗號或換行分隔。每出現一次就 +1 張。'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn ghost', onclick: () => m.close() }, '取消'),
+      h('button', { class: 'btn', onclick: () => {
+        const nums = [];
+        for (const x of ta.value.matchAll(/(\d+)(?:\s*\/\s*[\dA-Za-z-]+)?(?:\s*[-~～]\s*(\d+))?/g)) {
+          const a = +x[1], b = x[2] ? +x[2] : a;
+          if (b < a || b - a > 400) { nums.push(a); continue; }
+          for (let n = a; n <= b; n++) nums.push(n);
+        }
+        let lit = 0; const miss = [];
+        nums.forEach(n => {
+          const c = sr.cards.find(k => /^\s*\d/.test(k.no) && numPart(k.no) === n);
+          if (c) { setQty(c, qtyOf(c) + 1); lit++; } else miss.push(n);
+        });
+        save(); m.close(); refresh();
+        toast(`已加入 ${lit} 張` + (miss.length ? `；找不到編號：${[...new Set(miss)].join(', ')}` : ''));
+      } }, '加入'))));
+  setTimeout(() => ta.focus(), 30);
+}
+
+async function bulkImages(sr, files, refresh) {
+  let ok = 0, miss = [];
+  for (const f of files) {
+    const n = numPart(f.name.replace(/\.[^.]+$/, ''));
+    const hits = sr.cards.filter(c => numPart(c.no) === n);
+    if (isNaN(n) || !hits.length) { miss.push(f.name); continue; }
+    try { const url = await fileToDataUrl(f); hits.forEach(c => { c.image = url; }); ok++; } catch (e) { miss.push(f.name); }
+  }
+  save(); refresh();
+  toast(`已套用 ${ok} 張圖片` + (miss.length ? `；未配對：${miss.slice(0, 4).join(', ')}${miss.length > 4 ? '…' : ''}` : '') + '（檔名需含卡片編號，如 087.jpg）');
+}
+
+// ───────────── 卡片詳情 + 價格紀錄 ─────────────
+function priceChart(items) {
+  const pts = items.filter(a => a.l.price != null);
+  if (!pts.length) return h('div', { class: 'hint' }, '尚無價格資料');
+  const W = 640, H = 190, L = 48, R = 18, T = 20, B = 30;
+  const xs = pts.map(a => new Date(a.l.firstSeen).getTime());
+  const ys = pts.map(a => a.l.price);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs);
+  if (x0 === x1) { x0 -= 86400000; x1 += 86400000; }
+  let y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const padY = (y1 - y0) * 0.2 || y1 * 0.1 || 10;
+  y0 = Math.max(0, y0 - padY); y1 += padY;
+  const X = t => L + (t - x0) / (x1 - x0) * (W - L - R);
+  const Y = v => H - B - (v - y0) / (y1 - y0) * (H - T - B);
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img' });
+  for (let i = 0; i <= 3; i++) {
+    const v = y0 + (y1 - y0) * i / 3, y = Y(v);
+    svg.append(s('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: '#343a52', 'stroke-width': 1 }),
+      s('text', { x: L - 6, y: y + 4, 'text-anchor': 'end', 'font-size': 11, fill: '#8b91a8' }, fmt(Math.round(v))));
+  }
+  svg.append(s('polyline', { points: pts.map(a => `${X(new Date(a.l.firstSeen))},${Y(a.l.price)}`).join(' '), fill: 'none', stroke: '#ffcb05', 'stroke-width': 2 }));
+  pts.forEach(a => {
+    const cx = X(new Date(a.l.firstSeen)), cy = Y(a.l.price);
+    svg.append(s('circle', { cx, cy, r: a.isMin ? 6 : 4, fill: a.isMin ? '#34d399' : '#ffcb05', stroke: '#12141c', 'stroke-width': 2 }),
+      s('text', { x: cx, y: cy - 10, 'text-anchor': 'middle', 'font-size': 11, fill: a.isMin ? '#34d399' : '#e8eaf2' }, fmt(a.l.price)),
+      s('text', { x: cx, y: H - 10, 'text-anchor': 'middle', 'font-size': 11, fill: '#8b91a8' }, fmtDate(a.l.firstSeen)));
+  });
+  return h('div', { class: 'chart' }, svg);
+}
+
+function openDetail(seriesId, cardId) {
+  const sr = findSeries(seriesId); if (!sr) return;
+  const c = sr.cards.find(x => x.id === cardId); if (!c) return;
+  const key = cardKey(sr, c);
+  const body = h('div', {});
+  const m = modal(`${sr.name}｜${c.no ? '#' + c.no + ' ' : ''}${c.name || ''}`, body, { wide: true, onClose: () => { renderTabs(); state.refreshSeries && state.tab === sr.id && state.refreshSeries(); } });
+
+  function draw() {
+    body.replaceChildren();
+    const all = listingsFor(key, true);
+    const live = all.filter(l => !l.ignored);
+    const ann = annotate(live);
+    const annMap = new Map(ann.map(a => [a.l.id, a]));
+    const minP = ann.filter(a => a.l.price != null).map(a => a.l.price);
+
+    const list = (state.showIgnored ? all : live);
+    const tbl = list.length ? h('table', {},
+      h('thead', {}, h('tr', {}, ['日期', '賣家', '價格', '來源', '連結 / 備註', ''].map(t => h('th', {}, t)))),
+      h('tbody', {}, list.slice().reverse().map(l => {
+        const a = annMap.get(l.id) || {};
+        return h('tr', { class: l.ignored ? 'ignored' : '' },
+          h('td', {}, fmtDate(l.firstSeen)),
+          h('td', {}, l.seller),
+          h('td', { class: 'price' }, l.price != null ? '$' + fmt(l.price) : '—',
+            a.isMin ? h('span', { class: 'tag low' }, '目前最低') : (a.newLow ? h('span', { class: 'tag low' }, '當時新低') : (a.first ? h('span', { class: 'tag first' }, '首次') : null))),
+          h('td', {}, h('span', { class: 'tag src' }, '手動')),
+          h('td', {}, l.url ? h('a', { href: l.url, target: '_blank', rel: 'noopener' }, l.title || l.url) : (l.title || '')),
+          h('td', {}, h('button', { class: 'btn ghost small', onclick: () => {
+            state.listings = state.listings.filter(x => x.id !== l.id); save(); draw();
+          } }, '刪除')));
+      }))) : h('div', { class: 'hint' }, '還沒有行情紀錄。看到賣價時可以在下方手動記一筆，之後就能看走勢。');
+
+    // 手動新增行情
+    const d = h('input', { class: 'input', type: 'date', value: new Date().toISOString().slice(0, 10) });
+    const seller = h('input', { class: 'input', placeholder: '賣家' });
+    const price = h('input', { class: 'input', type: 'number', min: 0, placeholder: '價格' });
+    const url = h('input', { class: 'input', placeholder: '貼文網址（選填）' });
+    const note = h('input', { class: 'input', placeholder: '備註（選填，例如 FB 社團名稱）' });
+    const addForm = h('details', {}, h('summary', { class: 'hint', style: { cursor: 'pointer' } }, '＋ 手動記錄一筆行情（例如在 FB 社團看到的）'),
+      h('div', { class: 'row', style: { marginTop: '8px' } }, d, seller, price),
+      h('div', { class: 'row', style: { marginTop: '8px' } }, url, note,
+        h('button', { class: 'btn small', style: { flex: '0 0 auto' }, onclick: () => {
+          if (!price.value) { price.focus(); return; }
+          state.listings.push({
+            id: uid() + uid(), cardKey: key, seriesId: sr.id, cardId: c.id, seriesName: sr.name, cardName: c.name, rarity: c.rarity,
+            seller: seller.value.trim() || '（未填）', price: parseInt(price.value, 10), url: url.value.trim(), title: note.value.trim(),
+            source: 'manual', firstSeen: new Date(d.value + 'T12:00:00').toISOString(), ignored: false,
+          });
+          save(); draw(); toast('已新增行情');
+        } }, '新增')));
+
+    const left = h('div', {},
+      h('div', { class: 'art' }, artImg(sr, c)),
+      h('div', { class: 'actions', style: { justifyContent: 'center' } },
+        h('button', { class: 'btn small', onclick: () => { setQty(c, qtyOf(c) + 1); save(); draw(); } }, c.owned ? `已收 ×${qtyOf(c)}（＋1）` : '標記為已收'),
+        c.owned ? h('button', { class: 'btn ghost small', onclick: () => { setQty(c, qtyOf(c) - 1); save(); draw(); } }, '−1') : null,
+        c.owned ? null : h('button', { class: 'btn ghost small', onclick: () => { c.want = !c.want; c.t = Date.now(); save(); draw(); } }, c.want ? '★ 取消想要' : '☆ 想要')),
+      h('div', { class: 'actions', style: { justifyContent: 'center' } },
+        h('button', { class: 'btn ghost small', onclick: () => { m.close(); openCardForm(sr, c, () => { renderTabs(); state.refreshSeries && state.refreshSeries(); }); } }, '編輯卡片'),
+        h('button', { class: 'btn danger small', onclick: () => {
+          if (!confirm(`刪除卡片「${c.name || c.no}」？`)) return;
+          sr.cards = sr.cards.filter(x => x.id !== c.id); save(); m.close(); render();
+        } }, '刪除')));
+
+    const right = h('div', {},
+      h('div', { class: 'sect', style: { marginTop: 0 } },
+        h('h3', {}, '價格歷史', minP.length ? h('span', { class: 'hint' }, `目前最低 $${fmt(Math.min(...minP))}・共 ${live.length} 筆`) : null),
+        priceChart(ann), tbl,
+        null),
+      h('div', { class: 'sect' }, addForm));
+
+    body.append(h('div', { class: 'detail' }, left, right));
+  }
+  draw();
+}
+
+// ───────────── 匯出 / 匯入 ─────────────
+function downloadJson(obj, name) {
+  const blob = new Blob([JSON.stringify(obj)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+// ───────────── 備份到雲端（分享選單）/ 還原 ─────────────
+const daysSince = iso => iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : null;
+function renderBackupBar() {
+  const bar = $('#backup-bar'); if (!bar) return;
+  const d = state.meta.dirty || 0, ds = daysSince(state.meta.lastBackup);
+  const show = !(sync.cfg && !sync.error) && d > 0 && (ds === null || ds >= 3 || d >= 10);
+  bar.hidden = !show;
+  if (!show) return;
+  bar.replaceChildren(
+    h('span', {}, `有 ${d} 筆變更還沒備份（上次備份：${ds === null ? '從未' : ds === 0 ? '今天' : ds + ' 天前'}）`),
+    h('button', { class: 'btn small', onclick: backupNow }, '☁ 立即備份'));
+}
+async function backupNow() {
+  const day = new Date().toISOString().slice(0, 10);
+  const name = `ptcg-backup-${day}.json`;
+  const text = JSON.stringify({ app: 'ptcg-tracker', version: 2, exportedAt: new Date().toISOString(), collection: state.db, listings: state.listings });
+  const file = new File([text], name, { type: 'application/json' });
+  let done = false;
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'PTCG 圖鑑備份' });   // 跳出分享選單：選「儲存到檔案」、Google 雲端硬碟、Dropbox…
+      done = true;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') { toast('已取消，尚未備份'); return; }   // 使用者自己關掉選單
+  }
+  if (!done) {                                   // 不支援分享（例如電腦瀏覽器）→ 改成下載
+    const a = h('a', { href: URL.createObjectURL(file), download: name });
+    document.body.append(a); a.click(); a.remove();
+    done = true;
+  }
+  state.meta.lastBackup = new Date().toISOString(); state.meta.dirty = 0;
+  kv.set('meta', state.meta); renderBackupBar();
+  toast('✓ 已建立備份檔（記得在選單中選你的雲端位置）');
+}
+$('#btn-export').addEventListener('click', backupNow);
+
+/** 合併系列檔：同名系列只更新卡表，不動已收/想要 */
+function mergeSeries(incoming) {
+  let add = 0, upd = 0;
+  incoming.forEach(inc => {
+    let sr = state.db.series.find(x => x.name === inc.name);
+    if (!sr) { sr = { id: uid(), name: inc.name, imageTemplate: inc.imageTemplate || '', cards: [] }; state.db.series.push(sr); }
+    (inc.cards || []).forEach(c => {
+      const ex = (c.officialId && sr.cards.find(x => x.officialId === c.officialId)) ||
+                 sr.cards.find(x => !x.officialId && c.no && x.no === c.no);
+      if (ex) { Object.assign(ex, { name: c.name || ex.name, no: c.no || ex.no, image: c.image && !String(ex.image).startsWith('data:') ? c.image : ex.image, image2: c.image2 || ex.image2, officialId: c.officialId || ex.officialId }); if (c.rarity) ex.rarity = c.rarity; upd++; }
+      else { sr.cards.push({ id: uid(), no: c.no || '', name: c.name || '', rarity: c.rarity || '', image: c.image || '', image2: c.image2, officialId: c.officialId, owned: false, qty: 0, want: false }); add++; }
+    });
+  });
+  return { add, upd };
+}
+/** 合併完整備份：兩邊「已收」取聯集（任一邊收到就算收到），行情紀錄取聯集 */
+function mergeBackup(coll, listings) {
+  const keyMap = new Map();            // 備份裡的 seriesId:cardId → 本機的 seriesId:cardId
+  let lit = 0, add = 0;
+  coll.series.forEach(inc => {
+    let sr = state.db.series.find(x => x.name === inc.name);
+    if (!sr) { sr = { id: inc.id || uid(), name: inc.name, imageTemplate: inc.imageTemplate || '', cards: [] }; state.db.series.push(sr); }
+    (inc.cards || []).forEach(c => {
+      let ex = (c.officialId && sr.cards.find(x => x.officialId === c.officialId)) ||
+               sr.cards.find(x => x.no === c.no && x.name === c.name);
+      if (!ex) { ex = { ...c, id: uid(), owned: !!c.owned, qty: qtyOf(c), want: !!c.want }; sr.cards.push(ex); add++; }
+      else {
+        if (qtyOf(c) > qtyOf(ex)) { if (!ex.owned) lit++; setQty(ex, qtyOf(c)); }
+        if (!ex.owned && c.want) ex.want = true;
+        if (!ex.image && c.image) ex.image = c.image;
+      }
+      if (ex.owned) ex.want = false;
+      keyMap.set(`${inc.id}:${c.id}`, `${sr.id}:${ex.id}`);
+    });
+  });
+  const have = new Set(state.listings.map(l => l.id));
+  let ls = 0;
+  (listings || []).forEach(l => {
+    if (have.has(l.id)) return;
+    const k = keyMap.get(l.cardKey); if (!k) return;
+    const [sid, cid] = k.split(':');
+    state.listings.push({ ...l, cardKey: k, seriesId: sid, cardId: cid }); ls++;
+  });
+  return { lit, add, ls };
+}
+$('#file-import').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    if (j.collection && Array.isArray(j.collection.series)) {       // 完整備份：讓使用者選合併或取代
+      const m = modal('還原備份', h('div', {},
+        h('p', {}, `備份檔內有 ${j.collection.series.length} 個系列。要怎麼處理？`),
+        h('p', { class: 'hint' }, '「合併」：保留你目前的資料，把備份裡收到的卡也加進來（適合電腦、手機兩邊都登錄過）。「取代」：整個換成備份檔的內容（適合換新手機、資料被清掉）。'),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn ghost', onclick: () => m.close() }, '取消'),
+          h('button', { class: 'btn danger', onclick: async () => {
+            if (!confirm('確定用備份檔「取代」目前所有資料？')) return;
+            state.db = normalize(j.collection); state.meta.catalog = 0; state.listings = Array.isArray(j.listings) ? j.listings : [];
+            state.tab = null; sync.replaceNext = true; await loadCatalog(); save(); m.close(); render(); toast('已用備份取代');
+          } }, '取代'),
+          h('button', { class: 'btn', onclick: () => {
+            const r = mergeBackup(j.collection, j.listings); save(); m.close(); render();
+            toast(`已合併：新增點亮 ${r.lit} 張、新增卡片 ${r.add} 張、行情 ${r.ls} 筆`);
+          } }, '合併'))));
+    } else if (Array.isArray(j.series)) {                            // 系列檔 → 合併
+      const hasProgress = j.series.some(sr => (sr.cards || []).some(c => c.owned || c.want));
+      if (hasProgress) {                                              // 桌機版的 collection.json（含已收/想要）→ 合併進度
+        const r = mergeBackup({ series: j.series }, []); save(); render();
+        toast(`已合併桌機版資料：新增點亮 ${r.lit} 張、新增卡片 ${r.add} 張`);
+      } else {
+        const r = mergeSeries(j.series); save(); render(); toast(`系列已匯入：新增 ${r.add} 張、更新 ${r.upd} 張（不影響已收/想要）`);
+      }
+    } else throw new Error('不是有效的備份檔或系列檔');
+  } catch (err) { toast('匯入失敗：' + err.message); }
+  e.target.value = '';
+});
+
+// ───────────── 內建卡表（catalog.json）─────────────
+/** 版本變新時才合併一次：只更新卡表與卡圖，不動張數；自己刪掉的系列也只在卡表改版時才會回來 */
+async function loadCatalog() {
+  try {
+    const r = await fetch('catalog.json', { cache: 'no-cache' }); if (!r.ok) return false;
+    const cat = await r.json();
+    if ((state.meta.catalog || 0) >= cat.version) return false;
+    // 舊版把 151-152 當成一張，拆成兩張並保留已收狀態
+    state.db.series.forEach(sr => {
+      const old = sr.cards.find(c => c.no === '151-152'); if (!old) return;
+      ['151', '152'].forEach(no => { if (!sr.cards.some(c => c.no === no)) sr.cards.push({ ...old, id: no === '151' ? old.id : uid(), no }); });
+      sr.cards = sr.cards.filter(c => c !== old);
+    });
+    mergeSeries(cat.series);
+    state.meta.catalog = cat.version;
+    await kv.set('db', state.db); await kv.set('meta', state.meta);
+    return true;
+  } catch (e) { return false; }
+}
+
+// ───────────── GitHub 同步（把收藏資料存到你自己的私人 repo）─────────────
+const sync = {
+  cfg: null, error: '', replaceNext: false, timer: null, busy: null, FILE: 'ptcg-data.json',
+  status(s) { $('#save-state').textContent = s; $('#btn-sync').classList.toggle('on', !!this.cfg && !this.error); },
+  async api(path, opt = {}) {
+    const r = await fetch(`https://api.github.com/repos/${this.cfg.owner}/${this.cfg.repo}${path}`, { cache: 'no-store', ...opt,
+      headers: { Authorization: `Bearer ${this.cfg.token}`, Accept: opt.accept || 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
+    return r;
+  },
+  explain(st) {
+    return st === 401 ? 'token 無效或已過期' : st === 403 ? 'token 沒有寫入權限（Contents 要選 Read and write）' : st === 404 ? '找不到這個 repo，或 token 沒有包含它' : `GitHub 回應 ${st}`;
+  },
+  async pull() {
+    const r = await this.api('/contents/' + this.FILE);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(this.explain(r.status));
+    const j = await r.json();
+    let text;
+    if (j.encoding === 'base64' && j.content) text = new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\s/g, '')), c => c.charCodeAt(0)));
+    else { const q = await this.api('/contents/' + this.FILE, { accept: 'application/vnd.github.raw+json' }); if (!q.ok) throw new Error(this.explain(q.status)); text = await q.text(); }
+    return { sha: j.sha, data: JSON.parse(text) };
+  },
+  async push(sha) {
+    const snap = JSON.stringify({ app: 'ptcg-tracker', version: 3, exportedAt: new Date().toISOString(), collection: state.db, listings: state.listings });
+    const bytes = new TextEncoder().encode(snap); let bin = '';
+    for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    const r = await this.api('/contents/' + this.FILE, { method: 'PUT', body: JSON.stringify({ message: '更新收藏', content: btoa(bin), ...(sha ? { sha } : {}) }) });
+    if (r.status === 409 || r.status === 422) return false;       // 別台裝置剛寫過 → 重拉再合併
+    if (!r.ok) throw new Error(this.explain(r.status));
+    state.meta.sha = (await r.json()).content.sha; return true;
+  },
+  /** 每張卡比較修改時間，較新的贏 */
+  merge(data) {
+    normalize(data.collection).series.forEach(inc => {
+      const sr = state.db.series.find(x => x.id === inc.id) || state.db.series.find(x => x.name === inc.name);
+      if (!sr) { state.db.series.push(inc); return; }
+      inc.cards.forEach(c => {
+        const ex = sr.cards.find(x => x.id === c.id) || sr.cards.find(x => x.no === c.no && x.name === c.name);
+        if (!ex) sr.cards.push(c);
+        else if ((c.t || 0) > (ex.t || 0) || (!ex.t && !c.t && qtyOf(c) > qtyOf(ex))) Object.assign(ex, { qty: c.qty, owned: c.owned, want: c.want, t: c.t });
+      });
+    });
+    const have = new Set(state.listings.map(l => l.id));
+    (data.listings || []).forEach(l => { if (!have.has(l.id)) state.listings.push(l); });
+  },
+  run() { return this.busy = (this.busy || Promise.resolve()).then(() => this._run()); },
+  async _run() {
+    if (!this.cfg) return;
+    clearTimeout(this.timer); this.status('同步中…');
+    try {
+      for (let i = 0; i < 4; i++) {
+        const remote = await this.pull();
+        const changed = remote && remote.sha !== state.meta.sha;
+        if (changed && !this.replaceNext) {
+          if (state.meta.unsynced || !state.meta.sha) this.merge(remote.data);
+          else { state.db = normalize(remote.data.collection); state.listings = remote.data.listings || []; }
+          state.meta.unsynced = state.meta.unsynced || !state.meta.sha;
+          state.meta.sha = remote.sha; if (!$('#modal-root').children.length) render();
+        }
+        if (remote && !state.meta.unsynced) break;
+        state.meta.unsynced = false;                               // 上傳途中又有修改的話，save() 會再設回 true
+        let ok = false;
+        try { ok = await this.push(remote && remote.sha); } finally { if (!ok) state.meta.unsynced = true; }
+        if (ok) { this.replaceNext = false; if (!state.meta.unsynced) break; }
+      }
+      this.error = ''; if (!state.meta.unsynced) { state.meta.dirty = 0; state.meta.lastSync = new Date().toISOString(); }
+      this.status(state.meta.unsynced ? '⚠ 稍後再同步' : '✓ 已同步 GitHub');
+      if (state.meta.unsynced) this.schedule();
+    } catch (e) {
+      this.error = e instanceof TypeError ? '目前連不上網路' : e.message;
+      this.status('⚠ 未同步（已存手機）');
+    }
+    await kv.set('db', state.db); await kv.set('listings', state.listings); await kv.set('meta', state.meta);
+    renderBackupBar();
+  },
+  schedule() { if (!this.cfg) return; clearTimeout(this.timer); this.status('待同步…'); this.timer = setTimeout(() => this.run(), 4000); },
+  flush() { if (this.cfg && state.meta.unsynced) this.run(); },
+};
+function openSync() {
+  const c = sync.cfg || {};
+  const guess = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : '';
+  const owner = h('input', { class: 'input', value: c.owner || guess, placeholder: '你的 GitHub 帳號', autocapitalize: 'off', autocomplete: 'off' });
+  const repo = h('input', { class: 'input', value: c.repo || 'ptcg-data', autocapitalize: 'off', autocomplete: 'off' });
+  const token = h('input', { class: 'input', type: 'password', value: c.token || '', placeholder: 'github_pat_…', autocomplete: 'off' });
+  const msg = h('p', { class: 'hint' }, sync.cfg ? (sync.error ? '⚠ ' + sync.error : `已連線。上次同步：${state.meta.lastSync ? fmtDate(state.meta.lastSync, true) : '—'}`) : '連好之後，每次點卡片約 4 秒後會自動存到 GitHub，不用再手動備份。');
+  const m = modal('GitHub 同步', h('div', {}, msg,
+    field('帳號', owner), field('存資料的 repo（請設為 Private）', repo),
+    field('Token', token, 'token 只存在這支手機，不會放進備份檔或 repo。'),
+    h('div', { class: 'actions' },
+      sync.cfg ? h('button', { class: 'btn ghost', onclick: async () => { sync.cfg = null; sync.error = ''; await kv.set('sync', null); m.close(); sync.status('已停止同步'); renderBackupBar(); } }, '停止同步') : null,
+      h('button', { class: 'btn', onclick: async e => {
+        const next = { owner: owner.value.trim(), repo: repo.value.trim(), token: token.value.trim() };
+        if (!next.owner || !next.repo || !next.token) { msg.textContent = '⚠ 三格都要填'; return; }
+        const btn = e.currentTarget, before = sync.cfg; btn.disabled = true; msg.textContent = '測試連線中…';
+        sync.cfg = next;
+        try {
+          const r = await sync.api(''); if (!r.ok) throw new Error(sync.explain(r.status));
+          const info = await r.json();
+          if (!info.private && !confirm('這個 repo 是公開的，任何人都看得到你的收藏。仍要使用嗎？')) throw new Error('請改用 Private repo');
+          if (!before || before.owner !== next.owner || before.repo !== next.repo) state.meta.sha = null;
+          await sync.run(); if (sync.error) throw new Error(sync.error);
+          await kv.set('sync', next); m.close(); render(); toast('✓ 已連上 GitHub，之後會自動同步');
+        } catch (err) { sync.cfg = before; sync.status(''); msg.textContent = '⚠ ' + (err instanceof TypeError ? '連不上 GitHub' : err.message); btn.disabled = false; }
+      } }, sync.cfg ? '儲存並同步' : '連線'))));
+}
+$('#btn-sync').addEventListener('click', openSync);
+
+// ───────────── 啟動 ─────────────
+(async function init() {
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  const db = await kv.get('db'); if (db && Array.isArray(db.series)) state.db = normalize(db);
+  const ls = await kv.get('listings'); if (Array.isArray(ls)) state.listings = ls;
+  const meta = await kv.get('meta'); if (meta && typeof meta === 'object') Object.assign(state.meta, meta);
+  await loadCatalog();
+  sync.cfg = await kv.get('sync') || null;
+  render(); renderBackupBar();
+  sync.run();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync.run(); });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
