@@ -143,7 +143,7 @@ body{padding-bottom:env(safe-area-inset-bottom)}
   .tabs{padding:8px 10px 0}
   .tab.add{margin-left:0}
   main{padding:12px 10px 80px}
-  .grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .card{padding:4px;border-radius:9px}
   .card .no,.card .rar{font-size:10px;padding:0 4px;top:3px}
   .card .no{left:3px}.card .rar{right:3px}
@@ -191,3 +191,27 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 .pick .pn{flex:1;min-width:0}.pick .pc{color:var(--muted);font-size:13px}
 .group{grid-column:1/-1;margin:10px 0 0;font-size:15px;color:var(--accent);display:flex;justify-content:space-between;align-items:baseline}
 .group span{color:var(--muted);font-size:12px;font-weight:400}
+
+/* 往下滑時，手機狀態列（時間、電量）後面墊底色，不跟內容疊在一起 */
+body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:var(--panel);z-index:40}
+.more{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:8px}.more[hidden]{display:none}
+.pick-head span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:640px){
+  .series-head{margin-bottom:10px}
+  .series-head h2{font-size:19px}
+  .series-head .sub:empty{display:none}
+  .progress{flex-direction:column;align-items:stretch;gap:5px}
+  .progress .bar{flex:0 0 8px;height:8px}
+  .toolbar{gap:8px}
+  .chips{flex-wrap:nowrap;overflow-x:auto;margin:0 -10px 12px;padding:0 10px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}.chip{flex:0 0 auto;padding:5px 12px}
+  .card{padding:6px;border-radius:11px}
+  .card .no,.card .rar{font-size:12px;padding:0 6px;top:5px}.card .no{left:5px}.card .rar{right:5px}
+  .nm{font-size:13px}.extra .want-btn{font-size:13px;min-height:36px}
+  .qty{height:36px}.qty button{flex-basis:40px;font-size:19px}
+}
+@media(min-width:480px) and (max-width:640px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:640px){
+  .top{position:relative}.top-actions{width:100%}.top-actions .btn{white-space:nowrap}
+  .save-state{position:absolute;right:12px;top:calc(12px + env(safe-area-inset-top));white-space:nowrap}
+}

@@ -328,12 +328,17 @@ function renderSeries(view, sr) {
     onclick: e => { f.status = val; [...e.target.parentNode.children].forEach(b => b.classList.remove('on')); e.target.classList.add('on'); drawGrid(); },
   }, label);
 
+  const more = h('div', { class: 'more', hidden: !f.more },          // 不常用的功能收在這裡，都只作用在上方選的系列
+    h('button', { class: 'btn ghost small', onclick: () => openCardForm(sr, null, refresh) }, '＋ 新增卡片'),
+    h('button', { class: 'btn ghost small', onclick: () => openBulk(sr, refresh) }, '批次匯入'),
+    h('label', { class: 'btn ghost small' }, '批次選圖',
+      h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: e => bulkImages(sr, e.target.files, refresh) })),
+    h('button', { class: 'btn ghost small', onclick: () => openSeriesSettings(sr) }, '⚙ 系列設定'));
+
   view.append(
     h('div', { class: 'series-head' },
       h('div', {}, title, h('div', { class: 'sub' }, sr.imageTemplate ? '已設定圖片網址規則' : '')),
-      h('div', { class: 'progress' }, h('div', { class: 'bar' }, fillBar), progText),
-      h('div', { class: 'row', style: { flex: '0 0 auto' } },
-        h('button', { class: 'btn ghost small', onclick: () => openSeriesSettings(sr) }, '⚙ 系列設定'))),
+      h('div', { class: 'progress' }, h('div', { class: 'bar' }, fillBar), progText)),
     h('div', { class: 'toolbar' },
       h('input', { type: 'search', placeholder: '搜尋編號 / 名稱', value: f.q, oninput: e => { f.q = e.target.value; drawGrid(); } }),
       h('div', { class: 'seg' }, segBtn('all', '全部'), segBtn('owned', '已收'), segBtn('missing', '未收'), segBtn('dup', '可交換'), segBtn('want', '想要')),
@@ -341,10 +346,8 @@ function renderSeries(view, sr) {
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn small', onclick: () => openQuickLight(sr, refresh) }, '⚡ 開盒登錄'),
       h('button', { class: 'btn ghost small', onclick: () => openShare(picked(), f) }, '分享'),
-      h('button', { class: 'btn ghost small', onclick: () => openCardForm(sr, null, refresh) }, '＋ 新增卡片'),
-      h('button', { class: 'btn ghost small', onclick: () => openBulk(sr, refresh) }, '批次匯入'),
-      h('label', { class: 'btn ghost small' }, '批次選圖',
-        h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: e => bulkImages(sr, e.target.files, refresh) }))),
+      h('button', { class: 'btn ghost small', 'aria-expanded': String(!!f.more), onclick: e => { f.more = !f.more; more.hidden = !f.more; e.currentTarget.setAttribute('aria-expanded', String(f.more)); } }, '⋯ 更多'),
+      more),
     chipsWrap, grid);
   drawProgress(); drawChips(); drawGrid();
   // 讓詳情視窗關閉後能刷新當前頁
