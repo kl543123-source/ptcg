@@ -95,6 +95,9 @@ function filtersFor(id) {
   return state.filters[id] || (state.filters[id] = { rarities: new Set(), status: 'all', q: '' });
 }
 const findSeries = id => state.db.series.find(x => x.id === id);
+/** 有中文名就顯示中文；name 一律保留原文（合併資料時用來比對） */
+const label = c => c.zh || c.name || '';
+const hay = c => `${c.no} ${c.name} ${c.zh || ''} ${c.rarity}`.toLowerCase();
 const cardKey = (sr, c) => `${sr.id}:${c.id}`;
 /** 張數是唯一依據；owned 由張數推得。t = 最後修改時間（多台裝置同步時，以較新的為準） */
 const qtyOf = c => c.owned ? Math.max(1, c.qty || 1) : 0;
@@ -177,13 +180,13 @@ function imageSrc(sr, c) {
   return '';
 }
 function placeholder(c) {
-  return h('div', { class: 'ph' }, h('div', {}, c.name || '(未命名)'), h('small', {}, [c.no, c.rarity].filter(Boolean).join(' · ')));
+  return h('div', { class: 'ph' }, h('div', {}, label(c) || '(未命名)'), h('small', {}, [c.no, c.rarity].filter(Boolean).join(' · ')));
 }
 function artImg(sr, c) {
   const srcs = [imageSrc(sr, c), c.image2].filter(Boolean);     // 第一個來源失敗就換備用來源
   if (!srcs.length) return placeholder(c);
   let i = 0;
-  const img = h('img', { alt: c.name || '', loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer' });
+  const img = h('img', { alt: label(c), loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer' });
   img.addEventListener('load', () => { if (img.naturalWidth > img.naturalHeight) img.classList.add('wide'); });
   img.addEventListener('error', () => { if (++i < srcs.length) img.src = srcs[i]; else img.replaceWith(placeholder(c)); });
   img.src = srcs[0];
@@ -275,7 +278,7 @@ function renderSeries(view, sr) {
       if (f.status === 'missing' && c.owned) return false;
       if (f.status === 'dup' && qtyOf(c) < 2) return false;
       if (f.status === 'want' && !(c.want && !c.owned)) return false;
-      if (q && !`${c.no} ${c.name} ${c.rarity}`.toLowerCase().includes(q)) return false;
+      if (q && !hay(c).includes(q)) return false;
       return true;
     }).sort(cmpNo);
   }
@@ -332,7 +335,7 @@ function cardEl(sr, c, light) {
   function change(n) {
     const prev = { qty: qtyOf(c), want: c.want };
     setQty(c, n); save(); paint(); light();
-    if (prev.qty > 0 && !c.owned) toast(`${c.name || c.no}：已歸零`, () => { setQty(c, prev.qty); c.want = prev.want; save(); paint(); light(); });
+    if (prev.qty > 0 && !c.owned) toast(`${label(c) || c.no}：已歸零`, () => { setQty(c, prev.qty); c.want = prev.want; save(); paint(); light(); });
   }
   function paint() {
     const wanted = !c.owned && c.want, price = wanted ? minPrice(sr, c) : null;
@@ -345,7 +348,7 @@ function cardEl(sr, c, light) {
   art.addEventListener('click', () => change(qtyOf(c) + 1));     // 點卡圖：0 → 1（變彩色）→ 2 → 3 …
   el.append(art,
     h('div', { class: 'meta' },
-      h('span', { class: 'nm', title: c.name }, c.name || '(未命名)'),
+      h('span', { class: 'nm', title: c.name }, label(c) || '(未命名)'),
       h('button', { class: 'info', title: '詳情 / 價格紀錄', onclick: () => openDetail(sr.id, c.id) }, 'ⓘ')),
     extra);
   paint();
@@ -524,7 +527,7 @@ function openDetail(seriesId, cardId) {
   const c = sr.cards.find(x => x.id === cardId); if (!c) return;
   const key = cardKey(sr, c);
   const body = h('div', {});
-  const m = modal(`${sr.name}｜${c.no ? '#' + c.no + ' ' : ''}${c.name || ''}`, body, { wide: true, onClose: () => { renderTabs(); state.refreshSeries && state.tab === sr.id && state.refreshSeries(); } });
+  const m = modal(`${sr.name}｜${c.no ? '#' + c.no + ' ' : ''}${c.zh ? `${c.zh}（${c.name}）` : c.name || ''}`, body, { wide: true, onClose: () => { renderTabs(); state.refreshSeries && state.tab === sr.id && state.refreshSeries(); } });
 
   function draw() {
     body.replaceChildren();
@@ -647,8 +650,8 @@ function mergeSeries(incoming) {
     (inc.cards || []).forEach(c => {
       const ex = (c.officialId && sr.cards.find(x => x.officialId === c.officialId)) ||
                  sr.cards.find(x => !x.officialId && c.no && x.no === c.no);
-      if (ex) { Object.assign(ex, { name: c.name || ex.name, no: c.no || ex.no, image: c.image && !String(ex.image).startsWith('data:') ? c.image : ex.image, image2: c.image2 || ex.image2, officialId: c.officialId || ex.officialId }); if (c.rarity) ex.rarity = c.rarity; upd++; }
-      else { sr.cards.push({ id: uid(), no: c.no || '', name: c.name || '', rarity: c.rarity || '', image: c.image || '', image2: c.image2, officialId: c.officialId, owned: false, qty: 0, want: false }); add++; }
+      if (ex) { Object.assign(ex, { name: c.name || ex.name, zh: c.zh || ex.zh, no: c.no || ex.no, image: c.image && !String(ex.image).startsWith('data:') ? c.image : ex.image, image2: c.image2 || ex.image2, officialId: c.officialId || ex.officialId }); if (c.rarity) ex.rarity = c.rarity; upd++; }
+      else { sr.cards.push({ id: uid(), no: c.no || '', name: c.name || '', zh: c.zh, rarity: c.rarity || '', image: c.image || '', image2: c.image2, officialId: c.officialId, owned: false, qty: 0, want: false }); add++; }
     });
   });
   return { add, upd };
@@ -695,7 +698,7 @@ $('#file-import').addEventListener('change', async e => {
           h('button', { class: 'btn ghost', onclick: () => m.close() }, '取消'),
           h('button', { class: 'btn danger', onclick: async () => {
             if (!confirm('確定用備份檔「取代」目前所有資料？')) return;
-            state.db = normalize(j.collection); state.meta.catalog = 0; state.listings = Array.isArray(j.listings) ? j.listings : [];
+            state.db = normalize(j.collection); state.meta.cat = 0; state.listings = Array.isArray(j.listings) ? j.listings : [];
             state.tab = null; sync.replaceNext = true; await loadCatalog(); save(); m.close(); render(); toast('已用備份取代');
           } }, '取代'),
           h('button', { class: 'btn', onclick: () => {
@@ -721,7 +724,7 @@ async function loadCatalog() {
   try {
     const r = await fetch('catalog.json', { cache: 'no-cache' }); if (!r.ok) return false;
     const cat = await r.json();
-    if ((state.meta.catalog || 0) >= cat.version) return false;
+    if ((state.meta.cat || 0) >= cat.version) return false;
     // 舊版把 151-152 當成一張，拆成兩張並保留已收狀態
     state.db.series.forEach(sr => {
       const old = sr.cards.find(c => c.no === '151-152'); if (!old) return;
@@ -729,7 +732,8 @@ async function loadCatalog() {
       sr.cards = sr.cards.filter(c => c !== old);
     });
     mergeSeries(cat.series);
-    state.meta.catalog = cat.version;
+    state.meta.cat = cat.version;
+    state.meta.unsynced = true;                                    // 新卡表也要同步，否則會被雲端的舊資料蓋掉
     await kv.set('db', state.db); await kv.set('meta', state.meta);
     return true;
   } catch (e) { return false; }
@@ -864,8 +868,8 @@ function shareBody(sr, cards, status, date) {
     `<div class="f">${tabs.map(([k, n]) => `<label for="f-${k}">${n}</label>`).join('')}</div><div class="g">` +
     cards.map(c => {
       const q = qtyOf(c), a = imageSrc(sr, c) || c.image2 || '', b = a !== c.image2 && c.image2 || '';
-      return `<div class="c${q ? ' o' : ''}${q > 1 ? ' d' : ''}${!q && c.want ? ' w' : ''}"><div class="i">${a ? `<img loading="lazy" referrerpolicy="no-referrer" alt="${esc(c.name)}" src="${esc(a)}"${b ? ` data-b="${esc(b)}" onerror="this.onerror=null;this.src=this.dataset.b"` : ''}>` : ''}</div>` +
-        `<div class="t"><span>${esc(c.no)} ${esc(c.rarity)}</span>${q ? `<b>×${q}</b>` : c.want ? '<b>★</b>' : ''}</div><div class="n">${esc(c.name)}</div></div>`;
+      return `<div class="c${q ? ' o' : ''}${q > 1 ? ' d' : ''}${!q && c.want ? ' w' : ''}"><div class="i">${a ? `<img loading="lazy" referrerpolicy="no-referrer" alt="${esc(label(c))}" src="${esc(a)}"${b ? ` data-b="${esc(b)}" onerror="this.onerror=null;this.src=this.dataset.b"` : ''}>` : ''}</div>` +
+        `<div class="t"><span>${esc(c.no)} ${esc(c.rarity)}</span>${q ? `<b>×${q}</b>` : c.want ? '<b>★</b>' : ''}</div><div class="n">${esc(label(c))}</div></div>`;
     }).join('') + '</div></div>';
 }
 const today = () => { const d = new Date(); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
@@ -880,7 +884,7 @@ function shareLink(sr, idx, base, status) {
 async function getCatalog() { try { return await (await fetch('catalog.json')).json(); } catch (e) { return null; } }
 async function openShare(sr) {
   const f = filtersFor(sr.id), q = f.q.trim().toLowerCase(), status = f.status;
-  const cards = sr.cards.filter(c => (!f.rarities.size || f.rarities.has(c.rarity || '')) && (!q || `${c.no} ${c.name} ${c.rarity}`.toLowerCase().includes(q))).sort(cmpNo);
+  const cards = sr.cards.filter(c => (!f.rarities.size || f.rarities.has(c.rarity || '')) && (!q || hay(c).includes(q))).sort(cmpNo);
   const cat = await getCatalog(), idx = cat ? cat.series.findIndex(s => s.name === sr.name) : -1;
   const link = idx < 0 ? '' : shareLink(sr, idx, cat.series[idx], status);
   const m = modal('分享「' + sr.name + '」', h('div', {},
