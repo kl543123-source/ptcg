@@ -231,7 +231,7 @@ function renderTabs() {
   });
   nav.append(h('button', { class: 'tab add', onclick: openAddSeries }, '＋ 新增系列'));
 }
-function go(tab) { state.tab = tab; render(); }
+function go(tab) { state.tab = tab; filtersFor(tab).series = new Set([tab]); render(); }   // 換系列時，勾選回到只看這個系列
 
 function render() {
   if (!findSeries(state.tab)) state.tab = state.db.series[0] ? state.db.series[0].id : null;
@@ -255,17 +255,23 @@ function renderSeries(view, sr) {
   const fillBar = h('i'), progText = h('span');
   const chipsWrap = h('div', { class: 'chips' });
   const grid = h('div', { class: 'grid' });
+  const title = h('h2'), picker = h('div', { class: 'picker' });
+  if (!f.series) f.series = new Set([sr.id]);
+  const picked = () => state.db.series.filter(s => f.series.has(s.id));
 
   function drawProgress() {
-    const total = sr.cards.length, own = sr.cards.filter(c => c.owned).length;
-    const wants = sr.cards.filter(c => c.want && !c.owned).length;
+    const ps = picked(), cards = ps.flatMap(s => s.cards);
+    title.textContent = ps.length === 1 ? srLabel(ps[0]) : ps.length ? `${ps.length} 個系列` : srLabel(sr);
+    const total = cards.length, own = cards.filter(c => c.owned).length;
+    const wants = cards.filter(c => c.want && !c.owned).length;
     fillBar.style.width = total ? `${(own / total * 100).toFixed(1)}%` : '0';
-    const dup = sr.cards.reduce((n, c) => n + Math.max(0, qtyOf(c) - 1), 0);
+    const dup = cards.reduce((n, c) => n + Math.max(0, qtyOf(c) - 1), 0);
     progText.textContent = `已收 ${own} / ${total}（${total ? Math.round(own / total * 100) : 0}%）· 重複 ${dup} · 想要 ${wants}`;
   }
   function drawChips() {
     chipsWrap.replaceChildren();
-    const all = sortedRarities(sr);
+    const all = sortedRarities({ cards: picked().flatMap(s => s.cards) });
+    [...f.rarities].forEach(x => { if (!all.includes(x)) f.rarities.delete(x); });
     if (!all.length) return;
     chipsWrap.append(h('button', { class: 'chip' + (f.rarities.size ? '' : ' on'), onclick: () => { f.rarities.clear(); drawChips(); drawGrid(); } }, '全部稀有度'));
     all.forEach(r => chipsWrap.append(h('button', {
@@ -273,9 +279,28 @@ function renderSeries(view, sr) {
       onclick: () => { f.rarities.has(r) ? f.rarities.delete(r) : f.rarities.add(r); drawChips(); drawGrid(); },
     }, r || '(無)')));
   }
-  function visible() {
+  function drawPicker() {
+    const all = state.db.series, ps = picked(), names = { all: '全部', owned: '已收', missing: '未收', dup: '可交換', want: '想要' };
+    if (all.length < 2) { picker.replaceChildren(); return; }
+    const redraw = () => { drawPicker(); drawProgress(); drawChips(); drawGrid(); };
+    const row = (text, count, checked, onchange, some) => {
+      const box = h('input', { type: 'checkbox', checked, onchange });
+      box.indeterminate = !!some;
+      return h('label', { class: 'pick' }, box, h('span', { class: 'pn' }, text), h('span', { class: 'pc' }, String(count)));
+    };
+    picker.replaceChildren(
+      h('button', { class: 'pick-head', 'aria-expanded': String(!!f.open), onclick: () => { f.open = !f.open; drawPicker(); } },
+        h('span', {}, '系列：', h('b', {}, ps.length === all.length ? `全部 ${all.length} 個` : ps.length === 1 ? srLabel(ps[0]) : `已勾選 ${ps.length} 個`)),
+        h('span', {}, f.open ? '收合 ▴' : '勾選 ▾')));
+    if (!f.open) return;
+    picker.append(h('div', { class: 'pick-list' },
+      row(`全選（${names[f.status]}）`, all.reduce((n, s) => n + matches(s).length, 0), ps.length === all.length,
+        e => { f.series = new Set(e.target.checked ? all.map(s => s.id) : [sr.id]); redraw(); }, ps.length && ps.length < all.length),
+      all.map(s => row(srLabel(s), matches(s).length, f.series.has(s.id), e => { e.target.checked ? f.series.add(s.id) : f.series.delete(s.id); redraw(); }))));
+  }
+  function matches(s) {
     const q = f.q.trim().toLowerCase();
-    return sr.cards.filter(c => {
+    return s.cards.filter(c => {
       if (f.rarities.size && !f.rarities.has(c.rarity || '')) return false;
       if (f.status === 'owned' && !c.owned) return false;
       if (f.status === 'missing' && c.owned) return false;
@@ -287,12 +312,16 @@ function renderSeries(view, sr) {
   }
   function drawGrid() {
     grid.replaceChildren();
-    const list = visible();
-    if (!list.length) grid.append(h('div', { class: 'no-result' }, sr.cards.length ? '沒有符合篩選的卡片' : '這個系列還沒有卡片，按上方「批次匯入」或「新增卡片」。'));
-    list.forEach(c => grid.append(cardEl(sr, c, light)));
+    const ps = picked(), groups = ps.map(s => [s, matches(s)]).filter(([, l]) => l.length);
+    if (!groups.length) grid.append(h('div', { class: 'no-result' }, !ps.length ? '請至少勾選一個系列' : ps.some(s => s.cards.length) ? '沒有符合篩選的卡片' : '這個系列還沒有卡片，按上方「批次匯入」或「新增卡片」。'));
+    groups.forEach(([s, list]) => {
+      if (ps.length > 1) grid.append(h('h3', { class: 'group' }, srLabel(s), h('span', {}, `${list.length} 張卡`)));
+      list.forEach(c => grid.append(cardEl(s, c, light)));
+    });
+    drawPicker();
   }
   function refresh() { drawProgress(); drawGrid(); renderTabs(); }
-  function light() { drawProgress(); renderTabs(); }            // 點卡片時只更新數字，不重畫整頁（圖片不會閃）
+  function light() { drawProgress(); drawPicker(); renderTabs(); }            // 點卡片時只更新數字，不重畫整頁（圖片不會閃）
 
   const segBtn = (val, label) => h('button', {
     class: f.status === val ? 'on' : '',
@@ -301,16 +330,17 @@ function renderSeries(view, sr) {
 
   view.append(
     h('div', { class: 'series-head' },
-      h('div', {}, h('h2', {}, srLabel(sr)), h('div', { class: 'sub' }, sr.imageTemplate ? '已設定圖片網址規則' : '')),
+      h('div', {}, title, h('div', { class: 'sub' }, sr.imageTemplate ? '已設定圖片網址規則' : '')),
       h('div', { class: 'progress' }, h('div', { class: 'bar' }, fillBar), progText),
       h('div', { class: 'row', style: { flex: '0 0 auto' } },
         h('button', { class: 'btn ghost small', onclick: () => openSeriesSettings(sr) }, '⚙ 系列設定'))),
     h('div', { class: 'toolbar' },
       h('input', { type: 'search', placeholder: '搜尋編號 / 名稱', value: f.q, oninput: e => { f.q = e.target.value; drawGrid(); } }),
       h('div', { class: 'seg' }, segBtn('all', '全部'), segBtn('owned', '已收'), segBtn('missing', '未收'), segBtn('dup', '可交換'), segBtn('want', '想要')),
+      picker,
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn small', onclick: () => openQuickLight(sr, refresh) }, '⚡ 開盒登錄'),
-      h('button', { class: 'btn ghost small', onclick: () => openShare(sr) }, '分享'),
+      h('button', { class: 'btn ghost small', onclick: () => openShare(picked(), f) }, '分享'),
       h('button', { class: 'btn ghost small', onclick: () => openCardForm(sr, null, refresh) }, '＋ 新增卡片'),
       h('button', { class: 'btn ghost small', onclick: () => openBulk(sr, refresh) }, '批次匯入'),
       h('label', { class: 'btn ghost small' }, '批次選圖',
@@ -461,7 +491,7 @@ function openBulk(sr, refresh) {
 
 function openQuickLight(sr, refresh) {
   const ta = h('textarea', { placeholder: '例如：1 2 5 12 87\n連號可用：101-127\n同一張抽到兩次就打兩次：5 5', rows: 4 });
-  const m = modal('開盒登錄：一次加多張', h('div', {},
+  const m = modal('開盒登錄：' + srLabel(sr), h('div', {},
     field('輸入抽到的卡片編號', ta, '用空白、逗號或換行分隔。每出現一次就 +1 張。'),
     h('div', { class: 'actions' },
       h('button', { class: 'btn ghost', onclick: () => m.close() }, '取消'),
@@ -857,65 +887,73 @@ const SHARE_CSS = `body{margin:0;background:#12141c;color:#e8eaf2;font:15px/1.5 
 .sh .f label{flex:1;text-align:center;padding:9px 0;font-size:14px;color:#a3a9bd;cursor:pointer}
 #f-all:checked~.f [for=f-all],#f-owned:checked~.f [for=f-owned],#f-missing:checked~.f [for=f-missing],#f-dup:checked~.f [for=f-dup],#f-want:checked~.f [for=f-want]{background:#232738;color:#ffcb05;font-weight:700}
 .sh .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:8px}
-#f-owned:checked~.g>:not(.o),#f-missing:checked~.g>.o,#f-dup:checked~.g>:not(.d),#f-want:checked~.g>:not(.w){display:none}
+#f-owned:checked~.s:not(.o),#f-missing:checked~.s:not(.m),#f-dup:checked~.s:not(.d),#f-want:checked~.s:not(.w),#f-owned:checked~.g>:not(.o),#f-missing:checked~.g>.o,#f-dup:checked~.g>:not(.d),#f-want:checked~.g>:not(.w){display:none}
+.sh .s{font-size:16px;margin:18px 0 8px;color:#ffcb05}
 .sh .c{min-width:0;background:#1b1e2a;border:1px solid #2f3448;border-radius:9px;padding:4px;font-size:11px;color:#a3a9bd}.sh .c.o{border-color:#8a7400;color:#e8eaf2}.sh .c.w{border-color:#ffcb05}
 .sh .i{aspect-ratio:63/88;background:#232738;border-radius:6px;overflow:hidden}.sh .i img{width:100%;height:100%;object-fit:contain;display:block}
 .sh .c:not(.o) img{filter:grayscale(1) brightness(.72);opacity:.6}
 .sh .t{display:flex;justify-content:space-between;margin-top:4px}.sh .t b{color:#ffcb05;font-size:13px}.sh .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sh .own{display:inline-block;margin-top:20px;color:#7ab0ff}`;
-function shareBody(sr, cards, status, date) {
-  const own = cards.filter(c => qtyOf(c)).length;
+const shareTitle = list => list.length === 1 ? srLabel(list[0]) : `我的寶可夢圖鑑（${list.length} 個系列）`;
+/** groups = [{ sr, cards }]；兩個系列以上時各加小標題 */
+function shareBody(groups, status, date) {
+  const every = groups.flatMap(g => g.cards), own = every.filter(c => qtyOf(c)).length;
   const tabs = [['all', '全部'], ['owned', '已收'], ['missing', '未收'], ['dup', '可交換'], ['want', '想要']];
-  return `<div class="sh"><h1>${esc(srLabel(sr))}</h1><p>已收 ${own} / ${cards.length}・${esc(date)}</p>` +
+  return `<div class="sh"><h1>${esc(shareTitle(groups.map(g => g.sr)))}</h1><p>已收 ${own} / ${every.length}・${esc(date)}</p>` +
     tabs.map(([k]) => `<input type="radio" name="f" id="f-${k}"${k === status ? ' checked' : ''}>`).join('') +
-    `<div class="f">${tabs.map(([k, n]) => `<label for="f-${k}">${n}</label>`).join('')}</div><div class="g">` +
-    cards.map(c => {
+    `<div class="f">${tabs.map(([k, n]) => `<label for="f-${k}">${n}</label>`).join('')}</div>` + groups.map(({ sr, cards }) => {
+      const cls = [['o', c => qtyOf(c)], ['m', c => !qtyOf(c)], ['d', c => qtyOf(c) > 1], ['w', c => !qtyOf(c) && c.want]].filter(([, fn]) => cards.some(fn)).map(([k]) => k).join(' ');
+      return (groups.length > 1 ? `<h2 class="s ${cls}">${esc(srLabel(sr))}</h2>` : '') + '<div class="g">' + cards.map(c => {
       const q = qtyOf(c), a = imageSrc(sr, c) || c.image2 || '', b = a !== c.image2 && c.image2 || '';
       return `<div class="c${q ? ' o' : ''}${q > 1 ? ' d' : ''}${!q && c.want ? ' w' : ''}"><div class="i">${a ? `<img loading="lazy" referrerpolicy="no-referrer" alt="${esc(label(c))}" src="${esc(a)}"${b ? ` data-b="${esc(b)}" onerror="this.onerror=null;this.src=this.dataset.b"` : ''}>` : ''}</div>` +
         `<div class="t"><span>${esc(c.no)} ${esc(c.rarity)}</span>${q ? `<b>×${q}</b>` : c.want ? '<b>★</b>' : ''}</div><div class="n">${esc(label(c))}</div></div>`;
-    }).join('') + '</div></div>';
+      }).join('') + '</div>';
+    }).join('') + '</div>';
 }
 const today = () => { const d = new Date(); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
-/** 連結格式 #v=系列序號.日期.每張一碼（0-9a-y=張數、z=想要）；順序依 catalog.json，日後卡表只能往後加 */
-function shareLink(sr, idx, base, status) {
-  const code = base.cards.map(b => {
+/** 連結格式 #v=系列序號.日期.篩選.每張一碼；多個系列時，序號和代碼各用 - 分隔（0-3…、201-05…）。每碼（0-9a-y=張數、z=想要）；順序依 catalog.json，日後卡表只能往後加 */
+function shareLink(list, status) {      // list = [{ sr, idx, base }]
+  const code = list.map(({ sr, base }) => base.cards.map(b => {
     const c = sr.cards.find(x => (b.officialId && x.officialId === b.officialId) || (!x.officialId && x.no === b.no)); if (!c) return '0';
     return qtyOf(c) ? Math.min(34, qtyOf(c)).toString(36) : c.want ? 'z' : '0';
-  }).join('').replace(/0+$/, '');
-  return `${location.origin}${location.pathname}#v=${idx}.${today().replace(/\//g, '-')}.${status}.${code}`;
+  }).join('').replace(/0+$/, '')).join('-');
+  return `${location.origin}${location.pathname}#v=${list.map(x => x.idx).join('-')}.${today().replace(/\//g, '-')}.${status}.${code}`;
 }
 async function getCatalog() { try { return await (await fetch('catalog.json')).json(); } catch (e) { return null; } }
-async function openShare(sr) {
-  const f = filtersFor(sr.id), q = f.q.trim().toLowerCase(), status = f.status;
-  const cards = sr.cards.filter(c => (!f.rarities.size || f.rarities.has(c.rarity || '')) && (!q || hay(c).includes(q))).sort(cmpNo);
-  const cat = await getCatalog(), idx = cat ? cat.series.findIndex(s => s.name === sr.name) : -1;
-  const link = idx < 0 ? '' : shareLink(sr, idx, cat.series[idx], status);
-  const m = modal('分享「' + srLabel(sr) + '」', h('div', {},
+async function openShare(series, f) {
+  if (!series.length) return toast('請先勾選至少一個系列');
+  const q = f.q.trim().toLowerCase(), status = f.status;
+  const groups = series.map(sr => ({ sr, cards: sr.cards.filter(c => (!f.rarities.size || f.rarities.has(c.rarity || '')) && (!q || hay(c).includes(q))).sort(cmpNo) })).filter(g => g.cards.length);
+  const cat = await getCatalog();
+  const linkable = series.map(sr => { const idx = cat ? cat.series.findIndex(s => s.name === sr.name) : -1; return { sr, idx, base: cat && cat.series[idx] }; }).filter(x => x.base);
+  const link = linkable.length ? shareLink(linkable, status) : '', title = shareTitle(series), left = series.length - linkable.length;
+  const m = modal('分享「' + title + '」', h('div', {},
     h('p', { class: 'hint' }, '對方只能看，不能改你的紀錄。內容是現在的樣子，之後有變動要再分享一次。'),
     link ? h('div', { class: 'field' },
       h('button', { class: 'btn', onclick: async () => {
-        try { if (navigator.share) { await navigator.share({ title: srLabel(sr), url: link }); m.close(); return; } } catch (e) { if (e.name === 'AbortError') return; }
+        try { if (navigator.share) { await navigator.share({ title: shareTitle(linkable.map(x => x.sr)), url: link }); m.close(); return; } } catch (e) { if (e.name === 'AbortError') return; }
         try { await navigator.clipboard.writeText(link); toast('已複製連結'); m.close(); } catch (e) { prompt('複製這個連結：', link); }
       } }, '分享連結'),
-      h('span', { class: 'hint' }, '整個系列，點開就能看，最適合貼到 LINE。')) : h('p', { class: 'hint' }, '自己新增的系列不能用連結分享，請輸出 HTML。'),
+      h('span', { class: 'hint' }, `${linkable.length > 1 ? `包含勾選的 ${linkable.length} 個系列` : '整個系列'}，點開就能看，最適合貼到 LINE。${left ? `（自己新增的 ${left} 個系列不能用連結分享，不會包含在內）` : ''}`)) : h('p', { class: 'hint' }, '自己新增的系列不能用連結分享，請輸出 HTML。'),
     h('div', { class: 'field' },
       h('button', { class: 'btn ghost', onclick: async () => {
-        const html = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(srLabel(sr))}</title><style>${SHARE_CSS}</style></head><body>${shareBody(sr, cards, status, today())}</body></html>`;
-        const file = new File([html], `${srLabel(sr).replace(/[【】\\/:*?"<>|]/g, ' ').trim().replace(/\s+/g, '-')}-${today().replace(/\//g, '-')}.html`, { type: 'text/html' });
+        const html = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${SHARE_CSS}</style></head><body>${shareBody(groups, status, today())}</body></html>`;
+        const file = new File([html], `${title.replace(/[【】\\/:*?"<>|]/g, ' ').trim().replace(/\s+/g, '-')}-${today().replace(/\//g, '-')}.html`, { type: 'text/html' });
         try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); m.close(); return; } } catch (e) { if (e.name === 'AbortError') return; }
         const a = h('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove(); m.close();
       } }, '輸出 HTML 檔'),
-      h('span', { class: 'hint' }, `目前頁面的 ${cards.length} 張（會套用你選的稀有度和搜尋）。看卡圖需要網路。`))));
+      h('span', { class: 'hint' }, `${groups.reduce((n, g) => n + g.cards.length, 0)} 張（會套用你選的稀有度和搜尋）。看卡圖需要網路。`))));
 }
 /** 用分享連結打開：只顯示，完全不讀寫這支手機上的收藏 */
 async function renderShared() {
-  const [i, date, status, code = ''] = decodeURIComponent(location.hash.slice(3)).split('.');
-  const cat = await getCatalog(), base = cat && cat.series[+i];
-  if (!base) { document.body.innerHTML = '<p style="padding:24px">這個分享連結打不開，請確認網路，或請對方重新分享。</p>'; return; }
-  const sr = { name: base.name, cards: base.cards.map((c, k) => { const v = code[k] || '0', n = v === 'z' ? 0 : parseInt(v, 36) || 0; return { ...c, qty: n, owned: n > 0, want: v === 'z' }; }) };
+  const [i, date = '', status, code = ''] = decodeURIComponent(location.hash.slice(3)).split('.');
+  const cat = await getCatalog(), codes = code.split('-');
+  const groups = i.split('-').map((n, g) => [cat && cat.series[+n], codes[g] || '']).filter(([base]) => base).map(([base, s]) => ({ sr: { name: base.name },
+    cards: base.cards.map((c, k) => { const v = s[k] || '0', n = v === 'z' ? 0 : parseInt(v, 36) || 0; return { ...c, qty: n, owned: n > 0, want: v === 'z' }; }).sort(cmpNo) }));
+  if (!groups.length) { document.body.innerHTML = '<p style="padding:24px">這個分享連結打不開，請確認網路，或請對方重新分享。</p>'; return; }
   document.querySelector('link[rel=stylesheet]').remove();
-  document.head.append(h('style', {}, SHARE_CSS)); document.title = srLabel(sr);
-  document.body.innerHTML = shareBody(sr, sr.cards.slice().sort(cmpNo), ['all', 'owned', 'missing', 'dup', 'want'].includes(status) ? status : 'all', date.replace(/-/g, '/'));
+  document.head.append(h('style', {}, SHARE_CSS)); document.title = shareTitle(groups.map(g => g.sr));
+  document.body.innerHTML = shareBody(groups, ['all', 'owned', 'missing', 'dup', 'want'].includes(status) ? status : 'all', date.replace(/-/g, '/'));
   $('.sh').append(h('a', { class: 'own', href: location.pathname }, '建立自己的圖鑑 →'));
 }
 

@@ -181,3 +181,13 @@ body{padding-bottom:env(safe-area-inset-bottom)}
 .qty-num{width:2.1em;border:0;background:transparent;color:inherit;font-size:16px;font-weight:700;padding:0;outline:none;text-align:left}
 #btn-sync.on{border-color:var(--good);color:var(--good)}
 .nm{min-width:0}.card{min-width:0}
+
+/* 系列勾選 */
+.picker{flex:1 1 100%;border:1px solid var(--line);border-radius:8px;overflow:hidden}.picker:empty{display:none}
+.pick-head{width:100%;display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 12px;border:0;background:var(--panel);color:var(--muted);cursor:pointer;text-align:left}
+.pick-head b{color:var(--accent);font-weight:600}.pick-head span:last-child{flex:0 0 auto}
+.pick{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-top:1px solid var(--line);cursor:pointer}
+.pick input{width:20px;height:20px;margin:0;flex:0 0 auto;accent-color:var(--accent)}
+.pick .pn{flex:1;min-width:0}.pick .pc{color:var(--muted);font-size:13px}
+.group{grid-column:1/-1;margin:10px 0 0;font-size:15px;color:var(--accent);display:flex;justify-content:space-between;align-items:baseline}
+.group span{color:var(--muted);font-size:12px;font-weight:400}
