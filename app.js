@@ -117,7 +117,10 @@ function save() {
   el.textContent = '儲存中…';
   state.meta.dirty = (state.meta.dirty || 0) + 1;
   state.meta.unsynced = true;
+  const bar = $('#backup-bar'), was = bar ? bar.offsetHeight : 0;
   renderBackupBar();
+  const grew = bar ? bar.offsetHeight - was : 0;
+  if (grew > 0) scrollBy(0, grew);                                // 提醒列出現時畫面不要往下跳，連按才不會按偏
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     try { await kv.set('db', state.db); await kv.set('listings', state.listings); await kv.set('meta', state.meta); if (!sync.cfg) el.textContent = '✓ 已存在手機'; sync.schedule(); }
@@ -291,6 +294,14 @@ function renderEmpty(view) {
     h('button', { class: 'btn', onclick: openAddSeries }, '＋ 新增第一個系列')));
 }
 
+/** 進度 100% 只算 AR 之前的編號；沒有 AR 的系列（PROMO、自建）全部都算 */
+function baseCards(sr) {
+  const ar = sr.cards.filter(c => c.rarity === 'AR' && /^\s*\d/.test(c.no || '')).map(c => numPart(c.no));
+  if (!ar.length) return sr.cards;
+  const first = Math.min(...ar);
+  return sr.cards.filter(c => /^\s*\d/.test(c.no || '') && numPart(c.no) < first);
+}
+
 // ───────────── 系列頁 ─────────────
 function renderSeries(view, group) {
   const f = filtersFor(group.key), sr = current(group);
@@ -319,11 +330,12 @@ function renderSeries(view, group) {
     drawLang();
     const ps = picked(), one = single(), cards = ps.flatMap(s => s.cards);
     title.textContent = one ? (one.by.ja && one.by.tw ? one.name : srLabel(ps[0])) : groupsOn().length ? `${groupsOn().length} 個系列` : '選擇系列';
-    const total = cards.length, own = cards.filter(c => c.owned).length;
+    const base = ps.flatMap(baseCards), total = base.length, own = base.filter(c => c.owned).length;
+    const restTotal = cards.length - total, restOwn = cards.filter(c => c.owned).length - own;
     const wants = cards.filter(c => c.want && !c.owned).length;
     fillBar.style.width = total ? `${(own / total * 100).toFixed(1)}%` : '0';
     const dup = cards.reduce((n, c) => n + Math.max(0, qtyOf(c) - 1), 0);
-    progText.textContent = `已收 ${own} / ${total}（${total ? Math.round(own / total * 100) : 0}%）· 重複 ${dup} · 想要 ${wants}`;
+    progText.textContent = `已收 ${own} / ${total}（${total ? Math.floor(own / total * 100) : 0}%）\n${restTotal ? `AR 以後 ${restOwn} / ${restTotal} · ` : ''}重複 ${dup} · 想要 ${wants}`;
   }
   function drawChips() {
     chipsWrap.replaceChildren();
@@ -466,11 +478,12 @@ function cardEl(sr, c, light, mates) {
       badge.textContent = LANGS.filter(([l]) => q[l]).map(([l, n]) => n + q[l]).join(' ');
       badge.hidden = false;
     } else badge.hidden = true;
-    extra.replaceChildren(c.owned ? stepper :
-      h('button', { class: 'want-btn' + (c.want ? ' on' : ''), onclick: e => { e.stopPropagation(); c.want = !c.want; c.t = Date.now(); save(); paint(); light(); } }, c.want ? '★ 想要中' : '☆ 想要'));
+    extra.replaceChildren(c.owned ? stepper : h('div', { class: 'add-row' },
+      h('button', { class: 'want-btn' + (c.want ? ' on' : ''), onclick: e => { e.stopPropagation(); c.want = !c.want; c.t = Date.now(); save(); paint(); light(); } }, c.want ? '★ 想要中' : '☆ 想要'),
+      h('button', { class: 'add-btn', 'aria-label': `登錄 ${label(c) || c.no}`, onclick: e => { e.stopPropagation(); change(1); } }, '＋')));
     if (price != null) extra.append(h('div', { class: 'price-chip' }, `最低 $${fmt(price)}`));
   }
-  art.addEventListener('click', () => change(qtyOf(c) + 1));     // 點卡圖：0 → 1（變彩色）→ 2 → 3 …
+  art.addEventListener('click', () => openZoom(sr, c));          // 點卡圖只放大，不登錄（滑動時才不會誤觸）
   el.append(art,
     h('div', { class: 'meta' },
       h('span', { class: 'nm', title: c.name }, label(c) || '(未命名)'),
@@ -478,6 +491,18 @@ function cardEl(sr, c, light, mates) {
     extra);
   paint();
   return el;
+}
+
+/** 放大看卡圖：點一下或往下滑就關掉 */
+function openZoom(sr, c) {
+  const y = scrollY, close = () => { box.remove(); removeEventListener('scroll', onScroll); removeEventListener('keydown', onKey); };
+  const onScroll = () => { if (Math.abs(scrollY - y) > 30) close(); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  const box = h('div', { class: 'zoom', role: 'dialog', 'aria-label': label(c) || c.no, onclick: close },
+    h('div', { class: 'art' }, artImg(sr, c)),
+    h('div', { class: 'cap' }, [c.no, label(c), c.rarity].filter(Boolean).join(' · ')));
+  document.body.append(box);
+  addEventListener('scroll', onScroll, { passive: true }); addEventListener('keydown', onKey);
 }
 
 // ───────────── 新增 / 設定系列 ─────────────
@@ -948,7 +973,7 @@ function openSync() {
   const owner = h('input', { class: 'input', value: c.owner || guess, placeholder: '你的 GitHub 帳號', autocapitalize: 'off', autocomplete: 'off' });
   const repo = h('input', { class: 'input', value: c.repo || 'ptcg-data', autocapitalize: 'off', autocomplete: 'off' });
   const token = h('input', { class: 'input', type: 'password', value: c.token || '', placeholder: 'github_pat_…', autocomplete: 'off' });
-  const msg = h('p', { class: 'hint' }, sync.cfg ? (sync.error ? '⚠ ' + sync.error : `已連線。上次同步：${state.meta.lastSync ? fmtDate(state.meta.lastSync, true) : '—'}`) : '連好之後，每次點卡片約 4 秒後會自動存到 GitHub，不用再手動備份。');
+  const msg = h('p', { class: 'hint' }, sync.cfg ? (sync.error ? '⚠ ' + sync.error : `已連線。上次同步：${state.meta.lastSync ? fmtDate(state.meta.lastSync, true) : '—'}`) : '連好之後，每次登錄約 4 秒後會自動存到 GitHub，不用再手動備份。');
   const m = modal('GitHub 同步', h('div', {}, msg,
     field('帳號', owner), field('存資料的 repo（請設為 Private）', repo),
     field('Token', token, 'token 只存在這支手機，不會放進備份檔或 repo。'),

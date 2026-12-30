@@ -232,3 +232,13 @@ body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area
 .both{position:absolute;right:5px;bottom:5px;background:rgba(0,0,0,.75);color:#ffe08a;border-radius:6px;padding:0 6px;font-size:12px;font-weight:600}.both[hidden]{display:none}
 .card.dim .both{color:#fff}
 @media(max-width:640px){.c3 .both{font-size:10px;padding:0 4px;right:3px;bottom:3px}}
+
+/* 未收的卡：想要＋登錄；＋ 和已收時的 ＋ 在同一個位置，可以連按 */
+.add-row{display:flex;gap:6px}
+.extra .add-row .want-btn{flex:1;width:auto;min-width:0;border-radius:8px}
+.add-btn{flex:0 0 40px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:19px;padding:0;cursor:pointer;touch-action:manipulation}
+.c3 .add-row{gap:3px}.c3 .add-btn{flex-basis:28px;font-size:16px}
+.progress span{white-space:pre-line;line-height:1.5}
+.zoom{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;background:rgba(8,9,14,.9);cursor:zoom-out}
+.zoom .art{width:min(86vw,calc(72vh * 63 / 88),440px);border-radius:14px;cursor:zoom-out}
+.zoom .cap{color:var(--text);font-size:15px;text-align:center}
