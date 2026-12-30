@@ -656,21 +656,20 @@ const JP_QUERY = {
   'SV7 104/102': 'リリーラ 104/102', 'SV7a 071/064': 'ビブラーバ 071/064', 'SV11W 129/086': 'アーケン 129/086', 'M2 088/080': 'フライゴン 088/080',
 };
 const MERCARI_RARITY = ['RR', 'AR', 'SR', 'MA', 'SAR', 'FUR', 'MUR', 'UR'];
-/** 搜尋字＝日文卡名＋稀有度＋編號（例如「ウガツホムラex SAR 093/071」）；繁中卡改用同編號的日文版去查 */
+/** 搜尋字＝寶可夢名（不含 ex）＋稀有度，例如「ウガツホムラ SAR」；沒有稀有度可分的普卡、特典才用編號；繁中卡改用同編號的日文版去查 */
 function mercariQuery(sr, c) {
   if (langOf(sr) === 'tw') {
-    if (JP_QUERY[c.no]) return JP_QUERY[c.no].replace(' ', c.rarity === 'AR' ? ' AR ' : ' ');
+    if (JP_QUERY[c.no]) return c.rarity === 'AR' ? JP_QUERY[c.no].split(' ')[0] + ' AR' : JP_QUERY[c.no];
     const g = groupsAll().find(x => x.by.tw === sr), jp = g && g.by.ja, k = pairKey(c.no);
     const mate = jp && jp.cards.find(x => pairKey(x.no) === k);
     if (mate) { sr = jp; c = mate; }
   }
-  const name = (c.name || '').replace(/\s*[（(].*?[)）]\s*$/, '').trim(), no = String(c.no || '').trim();
+  const name = (c.name || '').replace(/\s*[（(].*?[)）]\s*$/, '').replace(/\s*ex$/, '').trim(), no = String(c.no || '').trim();
   let tail = no;
   if (/^\d+$/.test(no)) tail = secretOf(sr) ? `${no}/${String(baseCards(sr).length).padStart(3, '0')}` : no;
   else if (/^[A-Za-z0-9]+ \d+\//.test(no)) tail = no.split(' ')[1];           // 「S12a 181/172」只留編號
   else if (!/\d/.test(no)) tail = (c.rarity === 'RGB' ? 'RGB ' : '') + '30th';    // 30 週年的能量、RGB 夢幻沒有數字編號
-  const rar = MERCARI_RARITY.includes(c.rarity) ? c.rarity + ' ' : '';           // Mercari 搜尋很寬鬆，加稀有度才不會被便宜的 RR 洗版
-  return `${name} ${rar}${tail}`.trim();
+  return MERCARI_RARITY.includes(c.rarity) ? `${name} ${c.rarity}` : `${name} ${tail}`.trim();
 }
 const mercariUrl = (q, sold) => `https://jp.mercari.com/search?keyword=${encodeURIComponent(q)}&status=${sold ? 'sold_out' : 'on_sale'}`;   // 用預設的推薦排序，最相符的在前面
 
