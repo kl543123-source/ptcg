@@ -294,11 +294,11 @@ function renderEmpty(view) {
     h('button', { class: 'btn', onclick: openAddSeries }, '＋ 新增第一個系列')));
 }
 
-/** 進度 100% 只算 AR 之前的編號；沒有 AR 的系列（PROMO、自建）全部都算 */
+/** 進度 100% 只算 AR（沒有 AR 的系列則是 SR）之前的編號；兩種都沒有的（PROMO、自建）全部都算 */
+const secretOf = sr => ['AR', 'SR'].find(r => sr.cards.some(c => c.rarity === r && /^\s*\d/.test(c.no || '')));
 function baseCards(sr) {
-  const ar = sr.cards.filter(c => c.rarity === 'AR' && /^\s*\d/.test(c.no || '')).map(c => numPart(c.no));
-  if (!ar.length) return sr.cards;
-  const first = Math.min(...ar);
+  const r = secretOf(sr); if (!r) return sr.cards;
+  const first = Math.min(...sr.cards.filter(c => c.rarity === r && /^\s*\d/.test(c.no || '')).map(c => numPart(c.no)));
   return sr.cards.filter(c => /^\s*\d/.test(c.no || '') && numPart(c.no) < first);
 }
 
@@ -335,7 +335,7 @@ function renderSeries(view, group) {
     const wants = cards.filter(c => c.want && !c.owned).length;
     fillBar.style.width = total ? `${(own / total * 100).toFixed(1)}%` : '0';
     const dup = cards.reduce((n, c) => n + Math.max(0, qtyOf(c) - 1), 0);
-    progText.textContent = `已收 ${own} / ${total}（${total ? Math.floor(own / total * 100) : 0}%）\n${restTotal ? `AR 以後 ${restOwn} / ${restTotal} · ` : ''}重複 ${dup} · 想要 ${wants}`;
+    progText.textContent = `已收 ${own} / ${total}（${total ? Math.floor(own / total * 100) : 0}%）\n${restTotal ? `${ps.map(secretOf).includes('AR') ? 'AR' : 'SR'} 以後 ${restOwn} / ${restTotal} · ` : ''}重複 ${dup} · 想要 ${wants}`;
   }
   function drawChips() {
     chipsWrap.replaceChildren();
