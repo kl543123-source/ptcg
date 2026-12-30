@@ -242,3 +242,7 @@ body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area
 .zoom{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;background:rgba(8,9,14,.9);cursor:zoom-out}
 .zoom .art{width:min(86vw,calc(72vh * 63 / 88),440px);border-radius:14px;cursor:zoom-out}
 .zoom .cap{color:var(--text);font-size:15px;text-align:center}
+
+.mercari{margin-top:12px;text-align:center}
+.mercari .row{display:flex;gap:8px;margin-bottom:6px}
+.mercari a.btn{flex:1;display:flex;align-items:center;justify-content:center;min-height:40px;text-decoration:none;white-space:nowrap}

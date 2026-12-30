@@ -648,6 +648,32 @@ async function bulkImages(sr, files, refresh) {
   toast(`已套用 ${ok} 張圖片` + (miss.length ? `；未配對：${miss.slice(0, 4).join(', ')}${miss.length > 4 ? '…' : ''}` : '') + '（檔名需含卡片編號，如 087.jpg）');
 }
 
+// ───────────── 查日版 Mercari ─────────────
+/** 圖鑑裡沒有日文版可對照的繁中卡：直接寫好日文搜尋字 */
+const JP_QUERY = {
+  '001/SV-P': 'ピカチュウ 001/SV-P', '125/S-P': 'アルセウスV 267/S-P', '216/M-P': 'Pokémon RUN ピカチュウ',
+  'SV4K 071/066': 'サケブシッポ 071/066', 'SV2a 180/165': 'オムナイト 180/165', 'SV6 103/101': 'カミッチュ 103/101',
+  'SV7 104/102': 'リリーラ 104/102', 'SV7a 071/064': 'ビブラーバ 071/064', 'SV11W 129/086': 'アーケン 129/086', 'M2 088/080': 'フライゴン 088/080',
+};
+const MERCARI_RARITY = ['RR', 'AR', 'SR', 'MA', 'SAR', 'FUR', 'MUR', 'UR'];
+/** 搜尋字＝日文卡名＋稀有度＋編號（例如「ウガツホムラex SAR 093/071」）；繁中卡改用同編號的日文版去查 */
+function mercariQuery(sr, c) {
+  if (langOf(sr) === 'tw') {
+    if (JP_QUERY[c.no]) return JP_QUERY[c.no].replace(' ', c.rarity === 'AR' ? ' AR ' : ' ');
+    const g = groupsAll().find(x => x.by.tw === sr), jp = g && g.by.ja, k = pairKey(c.no);
+    const mate = jp && jp.cards.find(x => pairKey(x.no) === k);
+    if (mate) { sr = jp; c = mate; }
+  }
+  const name = (c.name || '').replace(/\s*[（(].*?[)）]\s*$/, '').trim(), no = String(c.no || '').trim();
+  let tail = no;
+  if (/^\d+$/.test(no)) tail = secretOf(sr) ? `${no}/${String(baseCards(sr).length).padStart(3, '0')}` : no;
+  else if (/^[A-Za-z0-9]+ \d+\//.test(no)) tail = no.split(' ')[1];           // 「S12a 181/172」只留編號
+  else if (!/\d/.test(no)) tail = (c.rarity === 'RGB' ? 'RGB ' : '') + '30th';    // 30 週年的能量、RGB 夢幻沒有數字編號
+  const rar = MERCARI_RARITY.includes(c.rarity) ? c.rarity + ' ' : '';           // Mercari 搜尋很寬鬆，加稀有度才不會被便宜的 RR 洗版
+  return `${name} ${rar}${tail}`.trim();
+}
+const mercariUrl = (q, sold) => `https://jp.mercari.com/search?keyword=${encodeURIComponent(q)}&status=${sold ? 'sold_out' : 'on_sale'}`;   // 用預設的推薦排序，最相符的在前面
+
 // ───────────── 卡片詳情 + 價格紀錄 ─────────────
 function priceChart(items) {
   const pts = items.filter(a => a.l.price != null);
@@ -740,7 +766,12 @@ function openDetail(seriesId, cardId) {
         h('button', { class: 'btn danger small', onclick: () => {
           if (!confirm(`刪除卡片「${c.name || c.no}」？`)) return;
           sr.cards = sr.cards.filter(x => x.id !== c.id); save(); m.close(); render();
-        } }, '刪除')));
+        } }, '刪除')),
+      (q => h('div', { class: 'mercari' },
+        h('div', { class: 'row' },
+          h('a', { class: 'btn small', href: mercariUrl(q), target: '_blank', rel: 'noopener' }, 'Mercari 販售中'),
+          h('a', { class: 'btn ghost small', href: mercariUrl(q, true), target: '_blank', rel: 'noopener' }, '已售出')),
+        h('div', { class: 'hint' }, `搜尋「${q}」${langOf(sr) === 'tw' ? '（日文版）' : ''}`)))(mercariQuery(sr, c)));
 
     const right = h('div', {},
       h('div', { class: 'sect', style: { marginTop: 0 } },
