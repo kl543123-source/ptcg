@@ -111,6 +111,8 @@ function setQty(c, n) {
 }
 /** 閃卡版本：卡表的 foils 列出這張有哪些版本；張數另外存在 c.foil，不混進普卡張數 */
 const FOILS = { b: ['球閃', '球'], r: ['火箭閃', 'R'], e: ['能量閃', '能'], p: ['精靈球閃', '球'], m: ['大師球閃', '大師'] };
+const BALLS = { M: '精靈球', D: '黑暗球', Q: '先機球', L: '甜蜜球', F: '友友球' };      // M2a 每張固定一種球，只影響顯示名稱
+const foilName = (c, k) => k === 'b' && BALLS[c.ball] ? BALLS[c.ball] + '閃' : FOILS[k][0];
 const foilKeys = c => [...(c.foils || '')].filter(k => FOILS[k]);
 const foilQty = (c, k) => (c.foil && c.foil[k]) || 0;
 const foilSum = c => foilKeys(c).reduce((n, k) => n + foilQty(c, k), 0);
@@ -780,10 +782,10 @@ function openDetail(seriesId, cardId) {
         c.owned ? h('button', { class: 'btn ghost small', onclick: () => { setQty(c, qtyOf(c) - 1); save(); draw(); } }, '−1') : null,
         hasAny(c) ? null : h('button', { class: 'btn ghost small', onclick: () => { c.want = !c.want; c.t = Date.now(); save(); draw(); } }, c.want ? '★ 取消想要' : '☆ 想要')),
       foilKeys(c).length ? h('div', { class: 'foils' }, foilKeys(c).map(k => { const add = d => { setFoil(c, k, foilQty(c, k) + d); save(); draw(); }; return h('div', {},
-        h('span', {}, FOILS[k][0]),
-        h('button', { 'aria-label': `${FOILS[k][0]}減一張`, disabled: !foilQty(c, k), onclick: () => add(-1) }, '−'),
+        h('span', {}, foilName(c, k)),
+        h('button', { 'aria-label': `${foilName(c, k)}減一張`, disabled: !foilQty(c, k), onclick: () => add(-1) }, '−'),
         h('b', { class: foilQty(c, k) ? 'on' : '' }, String(foilQty(c, k))),
-        h('button', { 'aria-label': `${FOILS[k][0]}加一張`, onclick: () => add(1) }, '＋')); })) : null,
+        h('button', { 'aria-label': `${foilName(c, k)}加一張`, onclick: () => add(1) }, '＋')); })) : null,
       h('div', { class: 'actions', style: { justifyContent: 'center' } },
         h('button', { class: 'btn ghost small', onclick: () => { m.close(); openCardForm(sr, c, () => { state.refreshSeries && state.refreshSeries(); }); } }, '編輯卡片'),
         h('button', { class: 'btn danger small', onclick: () => {
@@ -860,8 +862,8 @@ function mergeSeries(incoming) {
     (inc.cards || []).forEach(c => {
       const ex = (c.officialId && sr.cards.find(x => x.officialId === c.officialId)) ||
                  sr.cards.find(x => !x.officialId && c.no && x.no === c.no);
-      if (ex) { Object.assign(ex, { name: c.name || ex.name, zh: c.zh || ex.zh, no: c.no || ex.no, image: c.image && !String(ex.image).startsWith('data:') ? c.image : ex.image, image2: c.image2 || ex.image2, officialId: c.officialId || ex.officialId, home: c.home || ex.home, foils: c.foils || ex.foils }); if (c.rarity) ex.rarity = c.rarity; upd++; }
-      else { sr.cards.push({ id: uid(), no: c.no || '', name: c.name || '', zh: c.zh, rarity: c.rarity || '', image: c.image || '', image2: c.image2, officialId: c.officialId, home: c.home, foils: c.foils, owned: false, qty: 0, want: false }); add++; }
+      if (ex) { Object.assign(ex, { name: c.name || ex.name, zh: c.zh || ex.zh, no: c.no || ex.no, image: c.image && !String(ex.image).startsWith('data:') ? c.image : ex.image, image2: c.image2 || ex.image2, officialId: c.officialId || ex.officialId, home: c.home || ex.home, foils: c.foils || ex.foils, ball: c.ball || ex.ball }); if (c.rarity) ex.rarity = c.rarity; upd++; }
+      else { sr.cards.push({ id: uid(), no: c.no || '', name: c.name || '', zh: c.zh, rarity: c.rarity || '', image: c.image || '', image2: c.image2, officialId: c.officialId, home: c.home, foils: c.foils, ball: c.ball, owned: false, qty: 0, want: false }); add++; }
     });
   });
   return { add, upd };
