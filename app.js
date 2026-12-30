@@ -109,7 +109,11 @@ function setQty(c, n) {
   c.qty = n; c.owned = n > 0; c.t = Date.now();
   if (n > 0) c.want = false;        // 入手後不再「想要」
 }
-function normalize(db) { db.series.forEach(sr => sr.cards.forEach(c => { c.qty = qtyOf(c); if (c.no === 'GAR' && c.name === '基本草エネルギー') c.no = 'GRA'; })); return db; }   // 草能量舊代號打錯，改正時保留張數
+const RENAMED = { '活動・贈品卡': '【日】活動・贈品卡', '單卡收藏': '【日】單卡收藏' };    // 後來分成日／繁兩份
+function normalize(db) { db.series.forEach(sr => {
+    sr.name = RENAMED[sr.name] || sr.name;
+    if (Object.values(RENAMED).includes(sr.name)) sr.cards.forEach(c => { if (/（繁中）$/.test(c.name || '')) c.home = sr.name.replace('【日】', '【繁中】'); });   // 雲端舊資料裡的繁中卡，合併後也要搬
+  }); db.series.forEach(sr => sr.cards.forEach(c => { c.qty = qtyOf(c); if (c.no === 'GAR' && c.name === '基本草エネルギー') c.no = 'GRA'; })); return db; }   // 草能量舊代號打錯，改正時保留張數
 
 let saveTimer = null;
 function save() {
@@ -811,6 +815,8 @@ function mergeSeries(incoming) {
 /** 單卡的 home（例如「【日】S12a」）＝它原本屬於的系列；那套已經在圖鑑裡時，回傳那套裡的同一張 */
 function homeCard(c, series) {
   const m = /^(【.+?】)(.+)$/.exec(c.home || ''); if (!m) return null;
+  const same = series.find(x => x.name === c.home);                  // 只是換語言分頁：編號整個相同
+  if (same) { const card = same.cards.find(x => x.no === c.no); return card ? { sr: same, card } : null; }
   const sr = series.find(x => x.name.startsWith(m[1]) && x.name.endsWith(' ' + m[2])); if (!sr) return null;
   const n = numPart(String(c.no).split(' ').pop()), card = sr.cards.find(x => /^\s*\d/.test(x.no || '') && numPart(x.no) === n);
   return card ? { sr, card } : null;
