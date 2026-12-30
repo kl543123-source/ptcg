@@ -800,11 +800,31 @@ function mergeSeries(incoming) {
     (inc.cards || []).forEach(c => {
       const ex = (c.officialId && sr.cards.find(x => x.officialId === c.officialId)) ||
                  sr.cards.find(x => !x.officialId && c.no && x.no === c.no);
-      if (ex) { Object.assign(ex, { name: c.name || ex.name, zh: c.zh || ex.zh, no: c.no || ex.no, image: c.image && !String(ex.image).startsWith('data:') ? c.image : ex.image, image2: c.image2 || ex.image2, officialId: c.officialId || ex.officialId }); if (c.rarity) ex.rarity = c.rarity; upd++; }
-      else { sr.cards.push({ id: uid(), no: c.no || '', name: c.name || '', zh: c.zh, rarity: c.rarity || '', image: c.image || '', image2: c.image2, officialId: c.officialId, owned: false, qty: 0, want: false }); add++; }
+      if (ex) { Object.assign(ex, { name: c.name || ex.name, zh: c.zh || ex.zh, no: c.no || ex.no, image: c.image && !String(ex.image).startsWith('data:') ? c.image : ex.image, image2: c.image2 || ex.image2, officialId: c.officialId || ex.officialId, home: c.home || ex.home }); if (c.rarity) ex.rarity = c.rarity; upd++; }
+      else { sr.cards.push({ id: uid(), no: c.no || '', name: c.name || '', zh: c.zh, rarity: c.rarity || '', image: c.image || '', image2: c.image2, officialId: c.officialId, home: c.home, owned: false, qty: 0, want: false }); add++; }
     });
   });
   return { add, upd };
+}
+/** 單卡的 home（例如「【日】S12a」）＝它原本屬於的系列；那套已經在圖鑑裡時，回傳那套裡的同一張 */
+function homeCard(c, series) {
+  const m = /^(【.+?】)(.+)$/.exec(c.home || ''); if (!m) return null;
+  const sr = series.find(x => x.name.startsWith(m[1]) && x.name.endsWith(' ' + m[2])); if (!sr) return null;
+  const n = numPart(String(c.no).split(' ').pop()), card = sr.cards.find(x => /^\s*\d/.test(x.no || '') && numPart(x.no) === n);
+  return card ? { sr, card } : null;
+}
+/** 單卡所屬的整套加進來後：張數、想要、行情搬過去，單卡收藏裡就不再重複列。取較大的張數，重跑也不會變兩倍 */
+function moveHome() {
+  state.db.series.forEach(sr => {
+    sr.cards = sr.cards.filter(c => {
+      const to = c.home && homeCard(c, state.db.series); if (!to) return true;
+      if (qtyOf(c) > qtyOf(to.card)) setQty(to.card, qtyOf(c));
+      else if (c.want && !to.card.owned && !to.card.want) { to.card.want = true; to.card.t = Date.now(); }
+      const old = cardKey(sr, c);
+      state.listings.forEach(l => { if (l.cardKey === old) Object.assign(l, { cardKey: cardKey(to.sr, to.card), seriesId: to.sr.id, cardId: to.card.id, seriesName: to.sr.name }); });
+      return false;
+    });
+  });
 }
 /** 合併完整備份：兩邊「已收」取聯集（任一邊收到就算收到），行情紀錄取聯集 */
 function mergeBackup(coll, listings) {
@@ -852,7 +872,7 @@ $('#file-import').addEventListener('change', async e => {
             state.tab = null; sync.replaceNext = true; await loadCatalog(); save(); m.close(); render(); toast('已用備份取代');
           } }, '取代'),
           h('button', { class: 'btn', onclick: () => {
-            const r = mergeBackup(normalize(j.collection), j.listings); save(); m.close(); render();
+            const r = mergeBackup(normalize(j.collection), j.listings); moveHome(); save(); m.close(); render();
             toast(`已合併：新增點亮 ${r.lit} 張、新增卡片 ${r.add} 張、行情 ${r.ls} 筆`);
           } }, '合併'))));
     } else if (Array.isArray(j.series)) {                            // 系列檔 → 合併
@@ -881,7 +901,7 @@ async function loadCatalog() {
       ['151', '152'].forEach(no => { if (!sr.cards.some(c => c.no === no)) sr.cards.push({ ...old, id: no === '151' ? old.id : uid(), no }); });
       sr.cards = sr.cards.filter(c => c !== old);
     });
-    mergeSeries(cat.series);
+    mergeSeries(cat.series); moveHome();
     state.meta.cat = cat.version;
     state.meta.unsynced = true;                                    // 新卡表也要同步，否則會被雲端的舊資料蓋掉
     await kv.set('db', state.db); await kv.set('meta', state.meta);
@@ -945,6 +965,7 @@ const sync = {
         if (changed && !this.replaceNext) {
           if (state.meta.unsynced || !state.meta.sha) this.merge(remote.data);
           else { state.db = normalize(remote.data.collection); state.listings = remote.data.listings || []; }
+          moveHome();
           state.meta.unsynced = state.meta.unsynced || !state.meta.sha;
           state.meta.sha = remote.sha; if (!$('#modal-root').children.length) render();
         }
@@ -1066,7 +1087,7 @@ async function renderShared() {
   const [i, date = '', status, code = ''] = decodeURIComponent(location.hash.slice(3)).split('.');
   const cat = await getCatalog(), codes = code.split('-');
   const groups = i.split('-').map((n, g) => [cat && cat.series[+n], codes[g] || '']).filter(([base]) => base).map(([base, s]) => ({ sr: { name: base.name },
-    cards: base.cards.map((c, k) => { const v = s[k] || '0', n = v === 'z' ? 0 : parseInt(v, 36) || 0; return { ...c, qty: n, owned: n > 0, want: v === 'z' }; }).sort(cmpNo) }));
+    cards: base.cards.map((c, k) => { const v = s[k] || '0', n = v === 'z' ? 0 : parseInt(v, 36) || 0; return { ...c, qty: n, owned: n > 0, want: v === 'z' }; }).filter(c => !homeCard(c, cat.series)).sort(cmpNo) }));
   if (!groups.length) { document.body.innerHTML = '<p style="padding:24px">這個分享連結打不開，請確認網路，或請對方重新分享。</p>'; return; }
   document.querySelector('link[rel=stylesheet]').remove();
   document.head.append(h('style', {}, SHARE_CSS)); document.title = shareTitle(groups.map(g => g.sr));
