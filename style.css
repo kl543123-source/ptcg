@@ -227,7 +227,7 @@ body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area
 .pick .pn{flex:1;min-width:0;min-height:44px;display:flex;align-items:center;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left}
 .pick button.pn{cursor:pointer}.pick.sel .pn{color:var(--accent);font-weight:600}
 .pick .pc{color:var(--muted);font-size:13px;white-space:nowrap}
-.pick-lang{padding-left:12px}.pick-lang .pn{color:var(--muted);font-size:13px}.pick-lang .chip{min-height:32px}
+.pick-lang{padding:8px 12px}.pick-lang .seg{flex:1;display:flex}.pick-lang .seg button{flex:1;min-height:38px}
 .pick-add{width:100%;padding-left:12px;border-width:1px 0 0;background:none;color:var(--accent);font:inherit;cursor:pointer}
 .both{position:absolute;right:5px;bottom:5px;background:rgba(0,0,0,.75);color:#ffe08a;border-radius:6px;padding:0 6px;font-size:12px;font-weight:600}.both[hidden]{display:none}
 .card.dim .both{color:#fff}

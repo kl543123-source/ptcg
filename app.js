@@ -357,23 +357,25 @@ function renderSeries(view, group) {
     const n = s => f.status === 'all' ? s.cards.filter(c => c.owned).length : matches(s).length;
     const sum = list => {                       // 「日67 繁3」，0 不寫
       const by = ['ja', 'tw', ''].map(l => [l, list.filter(s => langOf(s) === l).reduce((a, s) => a + n(s), 0)]).filter(([, v]) => v);
-      return by.map(([l, v]) => (l ? LANGS.find(x => x[0] === l)[1] : '') + v).join(' ') || '0';
+      return by.map(([l, v]) => (l ? LANGS.find(x => x[0] === l)[1] : by.length > 1 ? '其他' : '') + v).join(' ') || '0';
     };
     const redraw = () => { drawPicker(); drawProgress(); drawChips(); drawGrid(); };
     const box = (checked, onchange, name, some) => { const b = h('input', { type: 'checkbox', checked, onchange, 'aria-label': name }); b.indeterminate = !!some; return h('label', { class: 'pick-box' }, b); };
     const two = groupsAll().some(g => g.by.ja) && groupsAll().some(g => g.by.tw);
     picker.replaceChildren(
-      two ? h('div', { class: 'pick pick-lang' }, h('span', { class: 'pn' }, '列出'),
-        LANGS.map(([l, t]) => { const isOn = listLangs().includes(l); return h('button', { class: 'chip' + (isOn ? ' on' : ''), 'aria-pressed': String(isOn), onclick: () => {
-          const next = isOn ? listLangs().filter(x => x !== l) : ['ja', 'tw'].filter(x => x === l || listLangs().includes(x));
-          if (!next.length) return toast('至少要留一種語言');
-          state.meta.langs = next;
-          if (next.length === 1) state.meta.lang = next[0];          // 只看一種語言時，卡片頁也跟著切過去
-          kv.set('meta', state.meta);
-          const left = groupsAll().filter(g => f.series.has(g.key) && shown(g).length);
-          if (!left.length) { const g = groupsAll().find(x => shown(x).length); if (g) { go(g.key); filtersFor(g.key).open = true; render(); } return; }
-          f.series = new Set(left.map(g => g.key)); const y = scrollY; render(); scrollTo(0, y);
-        } }, l === 'ja' ? '日文版' : '繁中版'); })) : '',
+      two ? h('div', { class: 'pick pick-lang' }, h('div', { class: 'seg', role: 'group', 'aria-label': '列出哪些語言' },
+        [['全語言', ['ja', 'tw']], ['日文', ['ja']], ['繁中', ['tw']]].map(([t, next]) => {       // 單選：點哪個就只看哪個
+          const isOn = listLangs().join() === next.join();
+          return h('button', { class: isOn ? 'on' : '', 'aria-pressed': String(isOn), onclick: () => {
+            if (isOn) return;
+            state.meta.langs = next;
+            if (next.length === 1) state.meta.lang = next[0];          // 只看一種語言時，卡片頁也跟著切過去
+            kv.set('meta', state.meta);
+            const left = groupsAll().filter(g => f.series.has(g.key) && shown(g).length);
+            if (!left.length) { const g = groupsAll().find(x => shown(x).length); if (g) { go(g.key); filtersFor(g.key).open = true; render(); } return; }
+            f.series = new Set(left.map(g => g.key)); const y = scrollY; render(); scrollTo(0, y);
+          } }, t);
+        }))) : '',
       h('div', { class: 'pick' },
         box(on.length === all.length, e => { f.series = new Set(e.target.checked ? all.map(g => g.key) : [group.key]); redraw(); }, '全選', on.length && on.length < all.length),
         h('span', { class: 'pn' }, '全選'), h('span', { class: 'pc' }, `${names[f.status]} ${sum(all.flatMap(shown))}`)),
