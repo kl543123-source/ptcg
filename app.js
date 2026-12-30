@@ -109,6 +109,17 @@ function setQty(c, n) {
   c.qty = n; c.owned = n > 0; c.t = Date.now();
   if (n > 0) c.want = false;        // 入手後不再「想要」
 }
+/** 閃卡版本：卡表的 foils 列出這張有哪些版本；張數另外存在 c.foil，不混進普卡張數 */
+const FOILS = { b: ['球閃', '球'], r: ['火箭閃', 'R'], e: ['能量閃', '能'], p: ['精靈球閃', '球'], m: ['大師球閃', '大師'] };
+const foilKeys = c => [...(c.foils || '')].filter(k => FOILS[k]);
+const foilQty = (c, k) => (c.foil && c.foil[k]) || 0;
+const foilSum = c => foilKeys(c).reduce((n, k) => n + foilQty(c, k), 0);
+const foilText = c => foilKeys(c).filter(k => foilQty(c, k)).map(k => `${FOILS[k][1]}×${foilQty(c, k)}`).join(' ');
+const hasAny = c => c.owned || foilSum(c) > 0;              // 只收到閃卡，也算收到那一號
+function setFoil(c, k, n) {
+  c.foil = { ...c.foil, [k]: Math.min(999, Math.max(0, Math.floor(Number(n) || 0))) }; c.t = Date.now();
+  if (foilQty(c, k)) c.want = false;
+}
 const RENAMED = { '活動・贈品卡': '【日】活動・贈品卡', '單卡收藏': '【日】單卡收藏' };    // 後來分成日／繁兩份
 function normalize(db) { db.series.forEach(sr => {
     sr.name = RENAMED[sr.name] || sr.name;
@@ -334,22 +345,25 @@ function renderSeries(view, group) {
     drawLang();
     const ps = picked(), one = single(), cards = ps.flatMap(s => s.cards);
     title.textContent = one ? (one.by.ja && one.by.tw ? one.name : srLabel(ps[0])) : groupsOn().length ? `${groupsOn().length} 個系列` : '選擇系列';
-    const base = ps.flatMap(baseCards), total = base.length, own = base.filter(c => c.owned).length;
-    const restTotal = cards.length - total, restOwn = cards.filter(c => c.owned).length - own;
-    const wants = cards.filter(c => c.want && !c.owned).length;
+    const base = ps.flatMap(baseCards), total = base.length, own = base.filter(hasAny).length;
+    const restTotal = cards.length - total, restOwn = cards.filter(hasAny).length - own;
+    const wants = cards.filter(c => c.want && !hasAny(c)).length;
+    const slots = cards.flatMap(c => foilKeys(c).map(k => foilQty(c, k)));
     fillBar.style.width = total ? `${(own / total * 100).toFixed(1)}%` : '0';
-    const dup = cards.reduce((n, c) => n + Math.max(0, qtyOf(c) - 1), 0);
-    progText.textContent = `已收 ${own} / ${total}（${total ? Math.floor(own / total * 100) : 0}%）\n${restTotal ? `${ps.map(secretOf).includes('AR') ? 'AR' : 'SR'} 以後 ${restOwn} / ${restTotal} · ` : ''}重複 ${dup} · 想要 ${wants}`;
+    const dup = cards.reduce((n, c) => n + Math.max(0, qtyOf(c) - 1), 0) + slots.reduce((n, q) => n + Math.max(0, q - 1), 0);
+    progText.textContent = `已收 ${own} / ${total}（${total ? Math.floor(own / total * 100) : 0}%）\n${restTotal ? `${ps.map(secretOf).includes('AR') ? 'AR' : 'SR'} 以後 ${restOwn} / ${restTotal} · ` : ''}重複 ${dup} · 想要 ${wants}${slots.length ? `\n閃卡 ${slots.filter(q => q).length} / ${slots.length}` : ''}`;
   }
   function drawChips() {
     chipsWrap.replaceChildren();
     const all = sortedRarities({ cards: picked().flatMap(s => s.cards) });
     [...f.rarities].forEach(x => { if (!all.includes(x)) f.rarities.delete(x); });
+    const foils = picked().some(s => s.cards.some(c => c.foils)); if (!foils) f.foil = false;
     if (!all.length) return;
-    chipsWrap.append(h('button', { class: 'chip' + (f.rarities.size ? '' : ' on'), onclick: () => { f.rarities.clear(); drawChips(); drawGrid(); } }, '全部稀有度'));
+    chipsWrap.append(h('button', { class: 'chip' + (f.rarities.size || f.foil ? '' : ' on'), onclick: () => { f.rarities.clear(); f.foil = false; drawChips(); drawGrid(); } }, '全部稀有度'));
+    if (foils) chipsWrap.append(h('button', { class: 'chip' + (f.foil ? ' on' : ''), onclick: () => { f.foil = !f.foil; f.rarities.clear(); drawChips(); drawGrid(); } }, '✦ 閃卡'));
     all.forEach(r => chipsWrap.append(h('button', {
       class: 'chip' + (f.rarities.has(r) ? ' on' : ''),
-      onclick: () => { f.rarities.has(r) ? f.rarities.delete(r) : f.rarities.add(r); drawChips(); drawGrid(); },
+      onclick: () => { f.foil = false; f.rarities.has(r) ? f.rarities.delete(r) : f.rarities.add(r); drawChips(); drawGrid(); },
     }, r || '(無)')));
   }
   function drawPicker() {
@@ -358,7 +372,7 @@ function renderSeries(view, group) {
     if (!f.open) { picker.replaceChildren(); return; }
     const all = groupsAll().filter(g => shown(g).length), on = all.filter(g => f.series.has(g.key));
     const names = { all: '已收', owned: '已收', missing: '未收', dup: '可交換', want: '想要' };
-    const n = s => f.status === 'all' ? s.cards.filter(c => c.owned).length : matches(s).length;
+    const n = s => f.status === 'all' ? s.cards.filter(hasAny).length : matches(s).length;
     const sum = list => {                       // 「日67 繁3」，0 不寫
       const by = ['ja', 'tw', ''].map(l => [l, list.filter(s => langOf(s) === l).reduce((a, s) => a + n(s), 0)]).filter(([, v]) => v);
       return by.map(([l, v]) => (l ? LANGS.find(x => x[0] === l)[1] : by.length > 1 ? '其他' : '') + v).join(' ') || '0';
@@ -393,10 +407,12 @@ function renderSeries(view, group) {
     const q = f.q.trim().toLowerCase();
     return s.cards.filter(c => {
       if (f.rarities.size && !f.rarities.has(c.rarity || '')) return false;
-      if (f.status === 'owned' && !c.owned) return false;
-      if (f.status === 'missing' && c.owned) return false;
-      if (f.status === 'dup' && qtyOf(c) < 2) return false;
-      if (f.status === 'want' && !(c.want && !c.owned)) return false;
+      const fq = foilKeys(c).map(k => foilQty(c, k));
+      if (f.foil && !fq.length) return false;                       // 選「閃卡」時，已收／未收／可交換都改看閃版
+      if (f.status === 'owned' && !(f.foil ? fq.some(q => q) : hasAny(c))) return false;
+      if (f.status === 'missing' && (f.foil ? fq.every(q => q) : hasAny(c))) return false;
+      if (f.status === 'dup' && !((!f.foil && qtyOf(c) > 1) || fq.some(q => q > 1))) return false;
+      if (f.status === 'want' && !(c.want && !hasAny(c))) return false;
       if (q && !hay(c).includes(q)) return false;
       return true;
     }).sort(cmpNo);
@@ -460,7 +476,8 @@ function cardEl(sr, c, light, mates) {
     h('span', { class: 'no' }, c.no || '—'),
     c.rarity ? h('span', { class: `rar r-${rarClass(c.rarity)}` }, c.rarity) : null);
   const mate = mates && mates.get(c), badge = h('span', { class: 'both', hidden: true });
-  art.append(badge);
+  const foilBadge = h('span', { class: 'foil-badge', hidden: true });
+  art.append(badge, foilBadge);
   const extra = h('div', { class: 'extra' });
   const num = h('input', { class: 'qty-num', type: 'text', inputMode: 'numeric', 'aria-label': '張數',
     onfocus: e => e.target.select(),
@@ -476,15 +493,16 @@ function cardEl(sr, c, light, mates) {
     if (prev.qty > 0 && !c.owned) toast(`${label(c) || c.no}：已歸零`, () => { setQty(c, prev.qty); c.want = prev.want; save(); paint(); light(); });
   }
   function paint() {
-    const wanted = !c.owned && c.want, price = wanted ? minPrice(sr, c) : null;
-    el.className = `card ${c.owned ? 'owned' : 'dim'}${wanted ? ' want' : ''}`;
+    const has = hasAny(c), wanted = !has && c.want, price = wanted ? minPrice(sr, c) : null;
+    foilBadge.textContent = foilText(c); foilBadge.hidden = !foilSum(c);
+    el.className = `card ${has ? 'owned' : 'dim'}${wanted ? ' want' : ''}`;
     num.value = qtyOf(c);
     if (mate && qtyOf(mate)) {                                   // 另一個語言也有時才標「日2 繁1」，0 張不寫
       const q = { [mates.lang]: qtyOf(c), [mates.lang === 'ja' ? 'tw' : 'ja']: qtyOf(mate) };
       badge.textContent = LANGS.filter(([l]) => q[l]).map(([l, n]) => n + q[l]).join(' ');
       badge.hidden = false;
     } else badge.hidden = true;
-    extra.replaceChildren(c.owned ? stepper : h('div', { class: 'add-row' },
+    extra.replaceChildren(has ? stepper : h('div', { class: 'add-row' },
       h('button', { class: 'want-btn' + (c.want ? ' on' : ''), onclick: e => { e.stopPropagation(); c.want = !c.want; c.t = Date.now(); save(); paint(); light(); } }, c.want ? '★ 想要中' : '☆ 想要'),
       h('button', { class: 'add-btn', 'aria-label': `登錄 ${label(c) || c.no}`, onclick: e => { e.stopPropagation(); change(1); } }, '＋')));
     if (price != null) extra.append(h('div', { class: 'price-chip' }, `最低 $${fmt(price)}`));
@@ -760,7 +778,12 @@ function openDetail(seriesId, cardId) {
       h('div', { class: 'actions', style: { justifyContent: 'center' } },
         h('button', { class: 'btn small', onclick: () => { setQty(c, qtyOf(c) + 1); save(); draw(); } }, c.owned ? `已收 ×${qtyOf(c)}（＋1）` : '標記為已收'),
         c.owned ? h('button', { class: 'btn ghost small', onclick: () => { setQty(c, qtyOf(c) - 1); save(); draw(); } }, '−1') : null,
-        c.owned ? null : h('button', { class: 'btn ghost small', onclick: () => { c.want = !c.want; c.t = Date.now(); save(); draw(); } }, c.want ? '★ 取消想要' : '☆ 想要')),
+        hasAny(c) ? null : h('button', { class: 'btn ghost small', onclick: () => { c.want = !c.want; c.t = Date.now(); save(); draw(); } }, c.want ? '★ 取消想要' : '☆ 想要')),
+      foilKeys(c).length ? h('div', { class: 'foils' }, foilKeys(c).map(k => { const add = d => { setFoil(c, k, foilQty(c, k) + d); save(); draw(); }; return h('div', {},
+        h('span', {}, FOILS[k][0]),
+        h('button', { 'aria-label': `${FOILS[k][0]}減一張`, disabled: !foilQty(c, k), onclick: () => add(-1) }, '−'),
+        h('b', { class: foilQty(c, k) ? 'on' : '' }, String(foilQty(c, k))),
+        h('button', { 'aria-label': `${FOILS[k][0]}加一張`, onclick: () => add(1) }, '＋')); })) : null,
       h('div', { class: 'actions', style: { justifyContent: 'center' } },
         h('button', { class: 'btn ghost small', onclick: () => { m.close(); openCardForm(sr, c, () => { state.refreshSeries && state.refreshSeries(); }); } }, '編輯卡片'),
         h('button', { class: 'btn danger small', onclick: () => {
@@ -837,8 +860,8 @@ function mergeSeries(incoming) {
     (inc.cards || []).forEach(c => {
       const ex = (c.officialId && sr.cards.find(x => x.officialId === c.officialId)) ||
                  sr.cards.find(x => !x.officialId && c.no && x.no === c.no);
-      if (ex) { Object.assign(ex, { name: c.name || ex.name, zh: c.zh || ex.zh, no: c.no || ex.no, image: c.image && !String(ex.image).startsWith('data:') ? c.image : ex.image, image2: c.image2 || ex.image2, officialId: c.officialId || ex.officialId, home: c.home || ex.home }); if (c.rarity) ex.rarity = c.rarity; upd++; }
-      else { sr.cards.push({ id: uid(), no: c.no || '', name: c.name || '', zh: c.zh, rarity: c.rarity || '', image: c.image || '', image2: c.image2, officialId: c.officialId, home: c.home, owned: false, qty: 0, want: false }); add++; }
+      if (ex) { Object.assign(ex, { name: c.name || ex.name, zh: c.zh || ex.zh, no: c.no || ex.no, image: c.image && !String(ex.image).startsWith('data:') ? c.image : ex.image, image2: c.image2 || ex.image2, officialId: c.officialId || ex.officialId, home: c.home || ex.home, foils: c.foils || ex.foils }); if (c.rarity) ex.rarity = c.rarity; upd++; }
+      else { sr.cards.push({ id: uid(), no: c.no || '', name: c.name || '', zh: c.zh, rarity: c.rarity || '', image: c.image || '', image2: c.image2, officialId: c.officialId, home: c.home, foils: c.foils, owned: false, qty: 0, want: false }); add++; }
     });
   });
   return { add, upd };
@@ -878,10 +901,11 @@ function mergeBackup(coll, listings) {
       if (!ex) { ex = { ...c, id: uid(), owned: !!c.owned, qty: qtyOf(c), want: !!c.want }; sr.cards.push(ex); add++; }
       else {
         if (qtyOf(c) > qtyOf(ex)) { if (!ex.owned) lit++; setQty(ex, qtyOf(c)); }
-        if (!ex.owned && c.want) ex.want = true;
+        Object.keys(c.foil || {}).forEach(k => { if (c.foil[k] > ((ex.foil && ex.foil[k]) || 0)) setFoil(ex, k, c.foil[k]); });
+        if (!hasAny(ex) && c.want) ex.want = true;
         if (!ex.image && c.image) ex.image = c.image;
       }
-      if (ex.owned) ex.want = false;
+      if (hasAny(ex)) ex.want = false;
       keyMap.set(`${inc.id}:${c.id}`, `${sr.id}:${ex.id}`);
     });
   });
@@ -915,7 +939,7 @@ $('#file-import').addEventListener('change', async e => {
             toast(`已合併：新增點亮 ${r.lit} 張、新增卡片 ${r.add} 張、行情 ${r.ls} 筆`);
           } }, '合併'))));
     } else if (Array.isArray(j.series)) {                            // 系列檔 → 合併
-      const hasProgress = j.series.some(sr => (sr.cards || []).some(c => c.owned || c.want));
+      const hasProgress = j.series.some(sr => (sr.cards || []).some(c => c.owned || c.want || c.foil));
       if (hasProgress) {                                              // 桌機版的 collection.json（含已收/想要）→ 合併進度
         const r = mergeBackup({ series: j.series }, []); save(); render();
         toast(`已合併桌機版資料：新增點亮 ${r.lit} 張、新增卡片 ${r.add} 張`);
@@ -987,7 +1011,7 @@ const sync = {
       inc.cards.forEach(c => {
         const ex = sr.cards.find(x => x.id === c.id) || sr.cards.find(x => x.no === c.no && x.name === c.name);
         if (!ex) sr.cards.push(c);
-        else if ((c.t || 0) > (ex.t || 0) || (!ex.t && !c.t && qtyOf(c) > qtyOf(ex))) Object.assign(ex, { qty: c.qty, owned: c.owned, want: c.want, t: c.t });
+        else if ((c.t || 0) > (ex.t || 0) || (!ex.t && !c.t && qtyOf(c) > qtyOf(ex))) Object.assign(ex, { qty: c.qty, owned: c.owned, want: c.want, foil: c.foil || ex.foil, t: c.t });
       });
     });
     const have = new Set(state.listings.map(l => l.id));
@@ -1074,16 +1098,17 @@ const SHARE_CSS = `body{margin:0;background:#12141c;color:#e8eaf2;font:15px/1.5 
 const shareTitle = list => list.length === 1 ? srLabel(list[0]) : `我的寶可夢圖鑑（${list.length} 個系列）`;
 /** groups = [{ sr, cards }]；兩個系列以上時各加小標題 */
 function shareBody(groups, status, date) {
-  const every = groups.flatMap(g => g.cards), own = every.filter(c => qtyOf(c)).length;
+  const every = groups.flatMap(g => g.cards), own = every.filter(hasAny).length;
   const tabs = [['all', '全部'], ['owned', '已收'], ['missing', '未收'], ['dup', '可交換'], ['want', '想要']];
+  const dup = c => qtyOf(c) > 1 || foilKeys(c).some(k => foilQty(c, k) > 1);
   return `<div class="sh"><h1>${esc(shareTitle(groups.map(g => g.sr)))}</h1><p>已收 ${own} / ${every.length}・${esc(date)}</p>` +
     tabs.map(([k]) => `<input type="radio" name="f" id="f-${k}"${k === status ? ' checked' : ''}>`).join('') +
     `<div class="f">${tabs.map(([k, n]) => `<label for="f-${k}">${n}</label>`).join('')}</div>` + groups.map(({ sr, cards }) => {
-      const cls = [['o', c => qtyOf(c)], ['m', c => !qtyOf(c)], ['d', c => qtyOf(c) > 1], ['w', c => !qtyOf(c) && c.want]].filter(([, fn]) => cards.some(fn)).map(([k]) => k).join(' ');
+      const cls = [['o', hasAny], ['m', c => !hasAny(c)], ['d', dup], ['w', c => !hasAny(c) && c.want]].filter(([, fn]) => cards.some(fn)).map(([k]) => k).join(' ');
       return (groups.length > 1 ? `<h2 class="s ${cls}">${esc(srLabel(sr))}</h2>` : '') + '<div class="g">' + cards.map(c => {
-      const q = qtyOf(c), a = imageSrc(sr, c) || c.image2 || '', b = a !== c.image2 && c.image2 || '';
-      return `<div class="c${q ? ' o' : ''}${q > 1 ? ' d' : ''}${!q && c.want ? ' w' : ''}"><div class="i">${a ? `<img loading="lazy" referrerpolicy="no-referrer" alt="${esc(label(c))}" src="${esc(a)}"${b ? ` data-b="${esc(b)}" onerror="this.onerror=null;this.src=this.dataset.b"` : ''}>` : ''}</div>` +
-        `<div class="t"><span>${esc(c.no)} ${esc(c.rarity)}</span>${q ? `<b>×${q}</b>` : c.want ? '<b>★</b>' : ''}</div><div class="n">${esc(label(c))}</div></div>`;
+      const q = qtyOf(c), has = hasAny(c), ft = foilText(c), a = imageSrc(sr, c) || c.image2 || '', b = a !== c.image2 && c.image2 || '';
+      return `<div class="c${has ? ' o' : ''}${dup(c) ? ' d' : ''}${!has && c.want ? ' w' : ''}"><div class="i">${a ? `<img loading="lazy" referrerpolicy="no-referrer" alt="${esc(label(c))}" src="${esc(a)}"${b ? ` data-b="${esc(b)}" onerror="this.onerror=null;this.src=this.dataset.b"` : ''}>` : ''}</div>` +
+        `<div class="t"><span>${esc(c.no)} ${esc(c.rarity)}</span>${q ? `<b>×${q}</b>` : !has && c.want ? '<b>★</b>' : ''}</div>${ft ? `<div class="t"><b>✦ ${esc(ft)}</b></div>` : ''}<div class="n">${esc(label(c))}</div></div>`;
       }).join('') + '</div>';
     }).join('') + '</div>';
 }
