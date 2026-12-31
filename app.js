@@ -81,7 +81,7 @@ function fileToDataUrl(file, max = 480) {
 }
 
 // ───────────── 狀態 ─────────────
-const RARITY_ORDER = ['C', 'U', 'R', 'RR', 'RRR', 'PR', 'AR', 'SR', 'MA', 'SAR', 'MUR', 'UR', 'HR', 'ACE', 'K', 'A', 'S', 'SSR', 'FUR', '再録', 'RGB', 'PROMO', '能量'];
+const RARITY_ORDER = ['C', 'U', 'R', 'EX', 'STAR', 'RR', 'RRR', 'PR', 'AR', 'SR', 'MA', 'SAR', 'MUR', 'UR', 'HR', 'ACE', 'K', 'A', 'S', 'SSR', 'FUR', '再録', 'RGB', 'PROMO', '能量'];
 const state = {
   meta: { lastBackup: null, dirty: 0 },
   db: { version: 1, series: [] },
