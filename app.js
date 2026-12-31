@@ -110,7 +110,7 @@ function setQty(c, n) {
   if (n > 0) c.want = false;        // 入手後不再「想要」
 }
 /** 閃卡版本：卡表的 foils 列出這張有哪些版本；張數另外存在 c.foil，不混進普卡張數 */
-const FOILS = { b: ['球閃', '球'], r: ['火箭閃', 'R'], e: ['能量閃', '能'], p: ['精靈球閃', '球'], m: ['大師球閃', '大師'] };
+const FOILS = { b: ['球閃', '球'], r: ['火箭閃', 'R'], e: ['能量閃', '能'], p: ['精靈球閃', '球'], m: ['大師球閃', '大師'], h: ['鏡面閃', '鏡'] };
 const BALLS = { M: '精靈球', D: '黑暗球', Q: '先機球', L: '甜蜜球', F: '友友球' };      // M2a 每張固定一種球，只影響顯示名稱
 const foilName = (c, k) => k === 'b' && BALLS[c.ball] ? BALLS[c.ball] + '閃' : FOILS[k][0];
 const foilKeys = c => [...(c.foils || '')].filter(k => FOILS[k]);
@@ -268,7 +268,8 @@ function groupsAll() {
     if (!g || (g.by[lang])) { g = { key: g ? full + sr.id : name, name, by: {} }; map.set(g.key, g); }   // 同名同語言時各自成一套
     g.by[lang] = sr;
   });
-  return [...map.values()];
+  const last = g => /活動・|單卡收藏/.test(g.name) ? 1 : 0;               // 零散的卡固定排在整套系列後面
+  return [...map.values()].sort((a, b) => last(a) - last(b));
 }
 const seriesOf = g => ['ja', 'tw', ''].map(l => g.by[l]).filter(Boolean);
 const groupOf = sr => groupsAll().find(g => seriesOf(g).some(s => s.id === sr.id));
@@ -676,7 +677,7 @@ const JP_QUERY = {
   'SV7 104/102': 'リリーラ 104/102', 'SV7a 071/064': 'ビブラーバ 071/064', 'SV11W 129/086': 'アーケン 129/086', 'M2 088/080': 'フライゴン 088/080',
   'SV10 124/098': 'ロケット団のファイヤー SAR',
 };
-const MERCARI_RARITY = ['RR', 'AR', 'SR', 'MA', 'SAR', 'FUR', 'MUR', 'UR'];
+const MERCARI_RARITY = ['RR', 'RRR', 'AR', 'SR', 'MA', 'SAR', 'FUR', 'MUR', 'UR'];
 /** 搜尋字＝寶可夢名（不含 ex）＋稀有度，例如「ウガツホムラ SAR」；沒有稀有度可分的普卡、特典才用編號；繁中卡改用同編號的日文版去查 */
 function mercariQuery(sr, c) {
   if (langOf(sr) === 'tw') {
@@ -1153,7 +1154,7 @@ async function renderShared() {
   const [i, date = '', status, code = ''] = decodeURIComponent(location.hash.slice(3)).split('.');
   const cat = await getCatalog(), codes = code.split('-');
   const groups = i.split('-').map((n, g) => [cat && cat.series[+n], codes[g] || '']).filter(([base]) => base).map(([base, s]) => ({ sr: { name: base.name },
-    cards: base.cards.map((c, k) => { const v = s[k] || '0', n = v === 'z' ? 0 : parseInt(v, 36) || 0; return { ...c, qty: n, owned: n > 0, want: v === 'z' }; }).filter(c => !homeCard(c, cat.series)).sort(cmpNo) }));
+    cards: base.cards.map((c, k) => { const v = s[k] || '0', n = v === 'z' ? 0 : parseInt(v, 36) || 0; return { ...c, qty: n, owned: n > 0, want: v === 'z' }; }).filter(c => c.owned || c.want || !homeCard(c, cat.series)).sort(cmpNo) }));
   if (!groups.length) { document.body.innerHTML = '<p style="padding:24px">這個分享連結打不開，請確認網路，或請對方重新分享。</p>'; return; }
   document.querySelector('link[rel=stylesheet]').remove();
   document.head.append(h('style', {}, SHARE_CSS)); document.title = shareTitle(groups.map(g => g.sr));
